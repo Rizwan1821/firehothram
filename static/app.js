@@ -75,14 +75,15 @@ function table(headings, records) {
 }
 if ($('login')) $('login').onsubmit=guarded(async()=>{await api('/api/login',Object.fromEntries(new FormData($('login'))));location.reload();});
 let state, caseData, generation=0, selected=null, severity='all', reviewFilter='all';
-const modules={agni:'Command centre',spark:'Event stream',ember:'Decoy inventory',flare:'Detection rules',firebreak:'Incident desk',ash:'Evidence vault',phoenix:'Recovery'};
+let intelligenceCase = null;
+const modules={agni:'Command centre',chinnu:'Intelligence desk',spark:'Event stream',ember:'Decoy inventory',flare:'Detection rules',firebreak:'Incident desk',ash:'Evidence vault',phoenix:'Recovery'};
 function page(){const key=location.hash.slice(1);return Object.hasOwn(modules,key)?key:'agni';}
 const admin=()=>state.user.role==='admin';
 const analyst=()=>state.user.role!=='viewer';
 const tag=s=>el('span',s,'tag');
 async function refresh() {
   const generationAtStart=++generation, active=page();
-  const newState=await api('/api/overview');
+  const newState=await api(active==='chinnu' ? '/api/chinnu' : '/api/overview');
   const detail=active==='firebreak' && selected ? await api('/api/cases/'+selected) : null;
   if(generationAtStart!==generation || active!==page())return;
   state=newState;caseData=detail;render();
@@ -115,6 +116,74 @@ function command(){
   grid.append(panel('Signal activity',chart(state.events),el('div','Five-minute intervals · latest 200 events','meta')),
               panel('Active incidents',...(cases.length?cases.map(caseRow):[empty('No active incidents.')])));
   return [m,grid,panel('Recent signals',eventTable(state.events.slice(0,5),false))];
+}
+const responseLabels = {
+  capture_evidence: 'Capture signed evidence',
+  retire_decoy: 'Retire linked decoy'
+};
+const investigationSteps = {
+  decoy: 'Check the EMBER placement and whether a link preview or a planned test explains these visits.',
+  auth: 'Compare the failed sign-in times with authorized operator activity and shared access paths.',
+  new: 'Check whether this file was expected at enrollment or created during authorized maintenance.',
+  file: 'Compare the change with the approved maintenance window and other receipts for the same file.',
+  missing: 'Confirm whether the file owner expected its removal. Check preceding creation and change receipts.'
+};
+function investigateIntelligence(id) {
+  intelligenceCase = id;
+  render();
+  const heading = $('investigation-title');
+  heading.focus();
+}
+function intelligenceBrief(c) {
+  const heading = 'Investigation / #' + c.id;
+  const summary = panel(heading, row(c.title, c.target, tag(c.priority)),
+    el('p', c.reasons.join(' ')), el('p', investigationSteps[c.rule] || 'Review the linked events and operator journal.'),
+    el('div', c.retained + ' retained of ' + c.hits + ' matched events · ' + fmt(c.first_seen) + ' — ' + fmt(c.last_seen), 'meta'),
+    btn('Open case in FIREBREAK', () => openCase(c.id), 'linkbtn'));
+  summary.firstChild.id = 'investigation-title';
+  summary.firstChild.tabIndex = -1;
+  if (c.related.length) {
+    const links = el('div', undefined, 'actions');
+    for (const id of c.related) links.append(btn('Inspect related #' + id, () => investigateIntelligence(id), 'linkbtn'));
+    summary.append(links);
+  }
+  if (c.snapshot) summary.append(group(download('Download ASH evidence #' + c.snapshot, '/api/evidence/' + c.snapshot, 'evidence-' + c.snapshot + '.json')));
+  if (c.recommendation) {
+    const action = c.recommendation, label = responseLabels[action];
+    const reason = action === 'capture_evidence'
+      ? 'Preserve the linked events and decision history before retention removes older receipts.'
+      : 'Repeated visits and an existing snapshot qualify this link for retirement. Confirm its placement is no longer needed. Retirement stops further collection on this link.';
+    summary.append(el('h3', 'Recommended response'), el('p', label + '. ' + reason));
+    if (admin()) {
+      summary.append(form([input('Approval reason', 'note', 'text', 500)], 'Approve response', async data => {
+        if (!confirm(label + ' for case #' + c.id + '?')) return;
+        await api('/api/chinnu/cases/' + c.id + '/approve', {...data, action, version:c.version});
+        await refresh();
+        notice('Approval recorded in case #' + c.id + '.');
+      }));
+    } else summary.append(el('p', 'Administrator approval required.', 'meta'));
+  } else {
+    summary.append(el('p', 'Continue the investigation in FIREBREAK. No pending response recommendation.', 'meta'));
+  }
+  return summary;
+}
+function intelligence() {
+  const intro = group(el('h2', 'Cyber Hazard Intelligence, Notification & Neutralization Unit'),
+    el('p', 'Silent by nature. Powerful by purpose.'));
+  const cases = state.cases;
+  const scope = state.truncated ? 'Newest ' + state.limit + ' active cases' : cases.length + ' active cases';
+  const queue = panel('Alert priorities', el('div', scope + ' · assessed ' + fmt(state.as_of), 'meta'));
+  if (cases.length) {
+    queue.append(table(['Priority', 'Case', 'Matched events', 'Last signal', 'Investigation'], cases.map(c => [
+      tag(c.priority + ' / ' + c.score), '#' + c.id + ' · ' + c.title, c.hits, fmt(c.last_seen),
+      btn('Assess #' + c.id, () => investigateIntelligence(c.id), 'linkbtn')
+    ])));
+  } else queue.append(empty('No active cases. FLARE matches will appear here.'));
+  const selectedCase = cases.find(c => c.id === intelligenceCase) || cases[0];
+  const sections = [intro];
+  if (selectedCase) sections.push(intelligenceBrief(selectedCase));
+  sections.push(queue, el('p', 'Powered by CHINNU. Protected by FireHothram.', 'meta'));
+  return sections;
 }
 function eventTable(events, editable){
   if(!events.length)return empty('No matching events.');
@@ -185,7 +254,7 @@ function recovery(){
     panel('Stage a recovery',el('p','Restore into an unused file on the same filesystem as its temporary staging directory. Recovered sessions are cleared and machine clients are revoked.'),el('pre','python manage.py restore backups/shift-01 recovered.sqlite3')),
     panel('Cut over',el('p','Stop the service, retain the previous database and sidecars, then point FH_DB to the staged file. Verify sign-in, case counts and an evidence export before reconnecting sensors.'))];
 }
-const views={agni:command,spark:stream,ember:decoys,flare:rules,firebreak:incident,ash:vault,phoenix:recovery};
+const views={agni:command,chinnu:intelligence,spark:stream,ember:decoys,flare:rules,firebreak:incident,ash:vault,phoenix:recovery};
 if($('workspace')){
   document.querySelectorAll('[data-page]').forEach(b=>b.onclick=()=>{location.hash=b.dataset.page;});
   $('logout').onclick=guarded(async()=>{await api('/api/logout',{});location.reload();});

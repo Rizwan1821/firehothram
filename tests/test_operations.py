@@ -316,3 +316,147 @@ class Operations(unittest.TestCase):
                 record(c, "file_changed", "a", "medium")
             self.assertEqual([r[0] for r in c.execute("SELECT id FROM events ORDER BY id")], [3, 4, 5])
             self.assertEqual(c.execute("SELECT count(*) FROM context").fetchone()[0], 3)
+
+    def test_chinnu_correlates_matching_file_rules_and_explains_priority(self):
+        first = self.client_key("ingest")
+        second = self.client_key("ingest")
+        self.send(first, kind="file_created")
+        self.send(first, kind="file_removed", nonce="sample_event_002")
+        self.send(second, kind="file_changed")
+        self.send(first, kind="file_changed", name="different.txt", nonce="sample_event_003")
+        queue = self.c.get("/api/chinnu").json
+        self.assertFalse(queue["truncated"])
+        top = queue["cases"][0]
+        self.assertEqual((top["id"], top["score"], top["priority"], top["related"]), (2, 80, "Urgent", [1]))
+        self.assertEqual((top["retained"], top["recommendation"]), (1, "capture_evidence"))
+        self.assertIn("same sensor and basename", " ".join(top["reasons"]))
+        by_id = {r["id"]: r for r in queue["cases"]}
+        self.assertEqual(by_id[1]["related"], [2])
+        self.assertEqual(by_id[3]["related"], [])
+        self.assertEqual(by_id[4]["related"], [])
+        # Last receipts exactly 30 minutes apart qualify. One second more does not.
+        with db(write=True) as c:
+            c.execute("UPDATE cases SET last_seen=? WHERE id=1", (top["last_seen"] - 1800,))
+        self.assertEqual(self.c.get("/api/chinnu").json["cases"][0]["related"], [1])
+        with db(write=True) as c:
+            c.execute("UPDATE cases SET last_seen=last_seen-1 WHERE id=1")
+        with patch("store.now", return_value=top["last_seen"] + 901):
+            refreshed = self.c.get("/api/chinnu").json["cases"][0]
+        self.assertEqual((refreshed["related"], refreshed["score"], refreshed["priority"]), ([], 50, "Elevated"))
+
+    def test_chinnu_empty_bounded_closed_and_read_only(self):
+        self.assertEqual(self.c.get("/api/chinnu").json["cases"], [])
+        tid = self.decoy()
+        with db(write=True) as c:
+            for i in range(105):
+                record(c, "file_changed", str(i), "medium", "device/" + str(i))
+            c.execute("UPDATE cases SET status='closed' WHERE id=106")
+        queue = self.c.get("/api/chinnu").json
+        self.assertTrue(queue["truncated"])
+        self.assertEqual(len(queue["cases"]), 100)
+        self.assertEqual({r["id"] for r in queue["cases"]}, set(range(6, 106)))
+        with db() as c:
+            self.assertEqual(c.execute("SELECT count(*) FROM evidence").fetchone()[0], 0)
+            self.assertEqual(c.execute("SELECT count(*) FROM journal").fetchone()[0], 106)
+            self.assertEqual(c.execute("SELECT enabled FROM traps WHERE id=?", (tid,)).fetchone()[0], 1)
+
+    def test_chinnu_approval_requires_admin_session_csrf_and_reason(self):
+        self.decoy()
+        route = "/api/chinnu/cases/1/approve"
+        data = dict(action="capture_evidence", version=1, note="Approved retention")
+        anonymous = app.test_client()
+        self.assertEqual(anonymous.get("/api/chinnu").status_code, 401)
+        key = self.client_key("feed")
+        bearer = {"Authorization": "Bearer " + key["token"]}
+        self.assertEqual(anonymous.get("/api/chinnu", headers=bearer).status_code, 401)
+        self.assertEqual(anonymous.post(route, headers=bearer, json=data).status_code, 401)
+        self.assertEqual(self.c.post(route, json=data).status_code, 403)
+        for role in ("viewer", "analyst"):
+            with db(write=True) as c:
+                c.execute("INSERT INTO users(name,password,role) VALUES(?,?,?)",
+                          (role, os.environ["FH_PASSWORD_HASH"], role))
+            client = app.test_client()
+            self.signin(client, role)
+            self.assertEqual(client.get("/api/chinnu").status_code, 200)
+            self.assertEqual(self.post(route, data, client).status_code, 403)
+        for changes in ({"note": " "}, {"action": "revoke_sensor"}, {"version": True}):
+            self.assertEqual(self.post(route, {**data, **changes}).status_code, 400)
+        self.assertEqual(self.post(route, {**data, "action": "retire_decoy"}).status_code, 409)
+        for unknown in (999, 2**63):
+            self.assertEqual(self.post(f"/api/chinnu/cases/{unknown}/approve", data).status_code, 404)
+        self.assertEqual(len(self.c.get("/api/cases/1").json["journal"]), 1)
+
+    def test_chinnu_approval_captures_then_retires_only_the_linked_decoy(self):
+        tid = self.decoy()
+        other = self.decoy()
+        route = "/api/chinnu/cases/1/approve"
+        capture = dict(action="capture_evidence", version=1, note="Preserve fixture evidence")
+        self.c.get("/trap/" + tid)
+        self.assertEqual(self.post(route, capture).status_code, 409)
+        capture["version"] = 2
+        response = self.post(route, capture)
+        self.assertEqual(response.status_code, 201)
+        envelope = self.c.get("/api/evidence/" + str(response.json["evidence_id"])).json
+        self.assertEqual(envelope["signature"], seal(canonical(envelope["payload"])))
+        self.assertEqual(envelope["payload"]["journal"][-1]["action"], "CHINNU approved capture_evidence")
+        self.assertEqual(self.post(route, capture).status_code, 409)
+        case = next(c for c in self.c.get("/api/chinnu").json["cases"] if c["id"] == 1)
+        self.assertEqual(case["recommendation"], "retire_decoy")
+        retire = dict(action="retire_decoy", version=case["version"], note="Placement decommissioned")
+        self.assertEqual(self.post(route, retire).status_code, 200)
+        self.assertEqual(self.post(route, retire).status_code, 409)
+        with db() as c:
+            self.assertEqual(dict(c.execute("SELECT id,enabled FROM traps")), {tid: 0, other: 1})
+        actions = self.c.get("/api/cases/1").json["journal"]
+        self.assertEqual(actions[-2]["action"], "CHINNU approved retire_decoy")
+        self.assertEqual((actions[-2]["actor"], actions[-2]["note"]), ("admin", retire["note"]))
+        self.assertEqual(actions[-1]["action"], "disabled decoy")
+
+    def test_chinnu_rechecks_live_state_and_rolls_back_on_evidence_failure(self):
+        tid = self.decoy()
+        self.c.get("/trap/" + tid)
+        route = "/api/chinnu/cases/1/approve"
+        data = dict(action="capture_evidence", version=2, note="Preserve the evidence")
+        with db(write=True) as c:
+            original = c.execute("SELECT digest FROM events WHERE id=1").fetchone()[0]
+            c.execute("UPDATE events SET digest='damaged' WHERE id=1")
+        self.assertEqual(self.post(route, data).status_code, 409)
+        self.assertEqual(self.case()["version"], 2)
+        self.assertEqual(len(self.c.get("/api/cases/1").json["journal"]), 1)
+        with db(write=True) as c:
+            c.execute("UPDATE events SET digest=? WHERE id=1", (original,))
+        self.post("/api/cases/1/evidence")
+        self.assertEqual(self.post(route, data).status_code, 409)
+        data["action"] = "retire_decoy"
+        with db(write=True) as c:
+            c.execute("UPDATE evidence SET payload='{}'")
+        self.assertEqual(self.post(route, data).status_code, 409)
+        self.assertEqual(self.c.get("/api/overview").json["traps"][0]["enabled"], 1)
+        self.post("/api/traps/" + tid + "/disable")
+        self.assertEqual(self.post(route, data).status_code, 409)
+        self.post("/api/cases/1", dict(status="closed", version=2, note="Exercise complete"))
+        self.assertEqual(self.post(route, {**data, "version": 3}).status_code, 409)
+        self.assertEqual(self.c.get("/api/chinnu").json["cases"], [])
+
+    def test_chinnu_concurrent_approval_creates_one_signed_snapshot(self):
+        self.decoy()
+        cookie = self.c.get_cookie("session").value
+        csrf = self.token(self.c)
+
+        def approve(_):
+            client = app.test_client()
+            client.set_cookie("session", cookie)
+            return client.post("/api/chinnu/cases/1/approve", headers=csrf,
+                               json=dict(action="capture_evidence", version=1, note="Preserve")).status_code
+
+        with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+            self.assertEqual(sorted(pool.map(approve, range(2))), [201, 409])
+        self.assertEqual(len(self.c.get("/api/overview").json["evidence"]), 1)
+        self.assertEqual(len(self.c.get("/api/cases/1").json["journal"]), 3)
+
+    def test_chinnu_retention_does_not_invent_evidence(self):
+        self.decoy()
+        with db(write=True) as c:
+            c.execute("DELETE FROM events")
+        case = self.c.get("/api/chinnu").json["cases"][0]
+        self.assertEqual((case["hits"], case["retained"], case["recommendation"]), (1, 0, None))

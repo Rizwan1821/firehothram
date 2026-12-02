@@ -1,6 +1,7 @@
 """FireHothram operator API. Run through run_local.py or the supplied WSGI service."""
 import hashlib
 import hmac
+import json
 import os
 import re
 import secrets
@@ -10,7 +11,8 @@ from werkzeug.exceptions import HTTPException
 from werkzeug.security import check_password_hash
 
 from identity import csrf, identity, otp_step, require, start_session
-from store import budget, db, digest, event_rows, init, journal, now, record, rows, seal, canonical
+from store import (budget, canonical, coordination_cases, db, digest, event_rows, init, intelligence_queue,
+                   journal, now, recommended_action, record, rows, seal)
 
 app = Flask(__name__)
 app.config.update(SECRET_KEY=os.environ["FH_SECRET"],
@@ -251,50 +253,95 @@ def contain(cid):
         if case["status"] == "closed" or type(
                 data.get("version")) is not int or case["version"] != data["version"]:
             abort(409, "Refresh and select an active case.")
-        if case["rule"] == "decoy":
-            change = c.execute("UPDATE traps SET enabled=0 WHERE id=? AND enabled=1", (case["target"], ))
-            action = "disabled decoy"
-        elif case["rule"] in ("new", "file", "missing"):
-            change = c.execute(
-                "UPDATE clients SET enabled=0 WHERE id=? AND scope='ingest' AND enabled=1",
-                (case["target"].split("/", 1)[0], ))
-            action = "revoked sensor"
-        else:
-            abort(409, "No scoped containment action for this case.")
-        if not change.rowcount: abort(409, "Resource already inactive.")
-        c.execute("UPDATE cases SET status='investigating',version=version+1 WHERE id=?", (cid, ))
-        journal(c, cid, g.user["name"], action, note)
+        apply_containment(c, case, note)
     return jsonify(ok=True)
+
+
+def apply_containment(c, case, note):
+    if case["rule"] == "decoy":
+        change = c.execute("UPDATE traps SET enabled=0 WHERE id=? AND enabled=1", (case["target"], ))
+        action = "disabled decoy"
+    elif case["rule"] in ("new", "file", "missing"):
+        change = c.execute(
+            "UPDATE clients SET enabled=0 WHERE id=? AND scope='ingest' AND enabled=1",
+            (case["target"].split("/", 1)[0], ))
+        action = "revoked sensor"
+    else:
+        abort(409, "No scoped containment action for this case.")
+    if not change.rowcount: abort(409, "Resource already inactive.")
+    c.execute("UPDATE cases SET status='investigating',version=version+1 WHERE id=?", (case["id"], ))
+    journal(c, case["id"], g.user["name"], action, note)
 
 
 @app.post("/api/cases/<int:cid>/evidence")
 @require("analyst")
 def capture(cid):
     with db(write=True) as c:
-        payload = case_detail(c, cid)
-        payload.update(schema=1, captured_at=now(), captured_by=g.user["name"])
-        if any(not e["integrity_ok"] for e in payload["events"]):
-            abort(409, "An event failed its digest check.")
-        raw = canonical(payload)
-        if len(raw) > 8_000_000: abort(409, "Snapshot exceeds 8 MB.")
-        eid = c.execute("INSERT INTO evidence(case_id,stamp,actor,payload,signature) VALUES(?,?,?,?,?)",
-                        (cid, payload["captured_at"], g.user["name"], raw.decode(), seal(raw))).lastrowid
-        journal(c, cid, g.user["name"], "captured", "Evidence " + str(eid))
+        eid = capture_snapshot(c, cid)
     return jsonify(id=eid), 201
+
+
+def capture_snapshot(c, cid):
+    payload = case_detail(c, cid)
+    payload.update(schema=1, captured_at=now(), captured_by=g.user["name"])
+    if any(not e["integrity_ok"] for e in payload["events"]):
+        abort(409, "An event failed its digest check.")
+    raw = canonical(payload)
+    if len(raw) > 8_000_000: abort(409, "Snapshot exceeds 8 MB.")
+    eid = c.execute("INSERT INTO evidence(case_id,stamp,actor,payload,signature) VALUES(?,?,?,?,?)",
+                    (cid, payload["captured_at"], g.user["name"], raw.decode(), seal(raw))).lastrowid
+    journal(c, cid, g.user["name"], "captured", "Evidence " + str(eid))
+    return eid
+
+
+@app.get("/api/chinnu")
+@require()
+def chinnu():
+    with db() as c:
+        c.execute("BEGIN")
+        return jsonify(user=dict(g.user), **intelligence_queue(c))
+
+
+@app.post("/api/chinnu/cases/<int(max=9223372036854775807):cid>/approve")
+@require("admin")
+def approve_recommendation(cid):
+    data = body()
+    note = field(data, "note", 500)
+    action = data.get("action")
+    if action not in ("capture_evidence", "retire_decoy") or type(data.get("version")) is not int:
+        abort(400, "Choose a current recommendation and supply its case version.")
+    with db(write=True) as c:
+        matching = coordination_cases(c, cid)
+        if not matching:
+            abort(404)
+        case = matching[0]
+        if data["version"] != case["version"] or recommended_action(case) != action:
+            abort(409, "Recommendation changed. Refresh CHINNU before approving.")
+        journal(c, cid, g.user["name"], "CHINNU approved " + action, note)
+        if action == "capture_evidence":
+            c.execute("UPDATE cases SET version=version+1 WHERE id=?", (cid,))
+            return jsonify(evidence_id=capture_snapshot(c, cid)), 201
+        snapshot, _ = verified_snapshot(c, case["snapshot"])
+        if snapshot["case"]["id"] != cid or snapshot["case"]["target"] != case["target"]:
+            abort(409, "Snapshot does not match this case.")
+        apply_containment(c, case, note)
+    return jsonify(ok=True)
 
 
 @app.get("/api/evidence/<int:eid>")
 @require()
 def evidence(eid):
-    import json
     with db() as c:
-        item = c.execute("SELECT payload,signature FROM evidence WHERE id=?", (eid, )).fetchone()
+        payload, signature = verified_snapshot(c, eid)
+    return jsonify(payload=payload, signature=signature, algorithm="HMAC-SHA256")
+
+
+def verified_snapshot(c, eid):
+    item = c.execute("SELECT payload,signature FROM evidence WHERE id=?", (eid, )).fetchone()
     if not item: abort(404)
     if not hmac.compare_digest(seal(item["payload"].encode()), item["signature"]):
         abort(409, "Evidence signature mismatch.")
-    return jsonify(payload=json.loads(item["payload"]),
-                   signature=item["signature"],
-                   algorithm="HMAC-SHA256")
+    return json.loads(item["payload"]), item["signature"]
 
 
 @app.post("/api/clients")

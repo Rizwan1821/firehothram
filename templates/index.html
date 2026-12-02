@@ -4,7 +4,7 @@
 <meta name="csrf" content="{{ csrf }}"><title>FireHothram — Ember Trap</title>
 <link rel="icon" href="/static/logo.webp"><link rel="stylesheet" href="/static/style.css"><script defer src="/static/app.js"></script>
 </head><body>
-{% set modules = [('agni','AGNI','Command centre'),('spark','SPARK','Event stream'),('ember','EMBER','Decoy inventory'),('flare','FLARE','Detection rules'),('firebreak','FIREBREAK','Incident desk'),('ash','ASH','Evidence vault'),('phoenix','PHOENIX','Recovery')] %}
+{% set modules = [('agni','AGNI','Command centre'),('chinnu','CHINNU','Intelligence desk'),('spark','SPARK','Event stream'),('ember','EMBER','Decoy inventory'),('flare','FLARE','Detection rules'),('firebreak','FIREBREAK','Incident desk'),('ash','ASH','Evidence vault'),('phoenix','PHOENIX','Recovery')] %}
 <div class="shell {% if not user %}gate{% endif %}">
 <aside><div class="brand"><img src="/static/logo.webp" alt=""><div><b>FireHothram</b><small>EMBER TRAP</small></div></div>
 {% if user %}<nav aria-label="Modules">{% for key,code,name in modules %}<button class="nav" data-page="{{ key }}"><small>{{ code }}</small>{{ name }}</button>{% endfor %}</nav>

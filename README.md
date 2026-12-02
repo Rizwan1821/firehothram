@@ -6,6 +6,7 @@
 
 | Module | Operator workflow |
 | --- | --- |
+| CHINNU | Prioritize active incidents, investigate related file signals and approve scoped responses. |
 | AGNI | Read system totals, inspect the latest signals and switch appearance. |
 | SPARK | Review events, register sensors and issue dedicated event-feed credentials. |
 | EMBER | Place opaque decoy links inside approved resources and retire them. |
@@ -13,6 +14,16 @@
 | FIREBREAK | Record investigation decisions, disable the linked decoy or revoke the linked sensor. |
 | ASH | Capture a case, verify and export its signed snapshot, or download the operational JSON report. |
 | PHOENIX | Back up a running database, verify the bundle and restore to a new file. |
+
+## CHINNU — Cyber Hazard Intelligence, Notification & Neutralization Unit
+
+*Silent by nature. Powerful by purpose.*
+
+Open **CHINNU → Intelligence desk** in the console. Each alert explains its priority and shows the retained event count, related cases and the next investigation step. For example, a change and removal reported by the same sensor for the same file can surface together. Open FIREBREAK for the timeline or download the signed ASH snapshot.
+
+All operator roles can review the queue. An administrator can approve evidence capture or, for a repeatedly visited decoy with a snapshot, retire its link after confirming the placement is no longer needed. Approval requires a reason and is recorded in the case journal. Assessments run when the desk opens or refreshes. Notifications stay in the console.
+
+**Powered by CHINNU. Protected by FireHothram.**
 
 ## Run on Windows or Linux
 

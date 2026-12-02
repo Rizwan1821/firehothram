@@ -71,8 +71,11 @@ def init():
         CREATE INDEX IF NOT EXISTS cases_group ON cases(rule,target,last_seen);
         CREATE TABLE IF NOT EXISTS context(event INTEGER PRIMARY KEY REFERENCES events(id) ON DELETE CASCADE,asset TEXT,detail TEXT,case_id INTEGER REFERENCES cases(id));
         CREATE INDEX IF NOT EXISTS context_asset ON context(asset,event);
+        CREATE INDEX IF NOT EXISTS cases_active_recent ON cases(last_seen DESC,id DESC) WHERE status!='closed';
+        CREATE INDEX IF NOT EXISTS context_case ON context(case_id);
         CREATE TABLE IF NOT EXISTS journal(id INTEGER PRIMARY KEY,case_id INTEGER REFERENCES cases(id),stamp INTEGER,actor TEXT,action TEXT,note TEXT);
         CREATE TABLE IF NOT EXISTS evidence(id INTEGER PRIMARY KEY,case_id INTEGER REFERENCES cases(id),stamp INTEGER,actor TEXT,payload TEXT,signature TEXT);
+        CREATE INDEX IF NOT EXISTS evidence_case ON evidence(case_id,id DESC);
         CREATE TABLE IF NOT EXISTS buckets(bucket TEXT PRIMARY KEY,window INTEGER,count INTEGER);
         """)
         c.executemany("INSERT OR IGNORE INTO rules(id,title,kind,severity,threshold) VALUES(?,?,?,?,?)",
@@ -147,3 +150,66 @@ def event_rows(c, clause="", args=()):
         expected = event_digest(r["stamp"], r["kind"], r["target"], r["severity"])
         r["integrity_ok"] = hmac.compare_digest(r["digest"] or "", expected)
     return result
+
+
+# CHINNU reads existing FLARE cases on demand. Ingestion stays on its original path.
+CHINNU_LIMIT = 100
+FILE_RULES = {"new", "file", "missing"}
+
+
+def coordination_cases(c, cid=None):
+    if cid is None:
+        selection = "WHERE status!='closed' ORDER BY last_seen DESC,id DESC LIMIT ?"
+        args = (CHINNU_LIMIT + 1,)
+    else:
+        selection = "WHERE id=?"
+        args = (cid,)
+    return rows(c, f"""SELECT k.*,
+                 (SELECT count(*) FROM context WHERE case_id=k.id) AS retained,
+                 (SELECT id FROM evidence WHERE case_id=k.id ORDER BY id DESC LIMIT 1) AS snapshot,
+                 t.enabled AS decoy_enabled
+             FROM (SELECT * FROM cases {selection}) AS k
+             LEFT JOIN traps t ON k.rule='decoy' AND t.id=k.target
+             ORDER BY k.last_seen DESC,k.id DESC""", args)
+
+
+def recommended_action(case):
+    if case["status"] == "closed":
+        return None
+    if case["retained"] and case["snapshot"] is None:
+        return "capture_evidence"
+    if case["rule"] == "decoy" and case["snapshot"] and case["decoy_enabled"] and case["hits"] >= 2:
+        return "retire_decoy"
+    return None
+
+
+def intelligence_queue(c):
+    timestamp = now()
+    candidates = coordination_cases(c)
+    cases = candidates[:CHINNU_LIMIT]
+    by_file = {}
+    for case in cases:
+        if case["rule"] in FILE_RULES:
+            by_file.setdefault(case["target"], []).append(case)
+    for case in cases:
+        related = []
+        if case["rule"] in FILE_RULES:
+            related = [other["id"] for other in by_file[case["target"]]
+                       if other["rule"] != case["rule"]
+                       and abs(other["last_seen"] - case["last_seen"]) <= 1800]
+        score = {"high": 50, "medium": 30, "low": 10}.get(case["severity"], 10)
+        reasons = [f'{case["severity"].capitalize()} FLARE severity (+{score}).']
+        if 0 <= timestamp - case["last_seen"] <= 900:
+            score += 10
+            reasons.append("Signal received within 15 minutes (+10).")
+        if case["hits"] >= 3:
+            score += 15
+            reasons.append("At least three events in this case (+15).")
+        if related:
+            score += 20
+            reasons.append("Another file rule matched the same sensor and basename within 30 minutes (+20).")
+        priority = "Urgent" if score >= 75 else "Elevated" if score >= 50 else "Routine"
+        case.update(score=score, priority=priority, reasons=reasons, related=related,
+                    recommendation=recommended_action(case))
+    cases.sort(key=lambda case: (case["score"], case["last_seen"], case["id"]), reverse=True)
+    return dict(as_of=timestamp, cases=cases, limit=CHINNU_LIMIT, truncated=len(candidates) > len(cases))

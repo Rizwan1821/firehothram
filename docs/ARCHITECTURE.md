@@ -23,6 +23,8 @@ flowchart TD
 | POST /api/ingest | Bearer ingest | Accept event_id, kind and name. Return 201 or duplicate acknowledgment. |
 | GET /api/feed?after=N | Bearer feed | Ascending pages up to 100 with next and oldest. |
 | POST /api/events/{id}/review | Analyst and CSRF | Mark an event reviewed independently of case state. |
+| GET /api/chinnu | Viewer or higher | Read the ranked queue, assessment factors, case links and current recommendations. |
+| POST /api/chinnu/cases/{id}/approve | Admin and CSRF | Submit action, case version and reason in the note field. A changed recommendation returns 409. |
 | POST /api/rules/{id} | Admin and CSRF | Set enabled and integer threshold 1–20. |
 | GET /api/cases/{id} | Viewer | Case, retained linked events and operator journal. |
 | POST /api/cases/{id} | Analyst and CSRF | Save status, note and expected version. A stale version returns 409. |
@@ -35,6 +37,23 @@ flowchart TD
 A decoy groups by opaque ID, failed sign-ins by keyed source pseudonym, and sensor changes by client ID plus basename. When an enabled rule reaches its threshold across unassigned events of the same kind and asset within five minutes, the app opens a case and links the contributing events. An active case receives later matching events while the preceding case hit is at most 30 minutes old. A closed case is never silently reopened. Disabling a rule affects future evaluations. It does not remove retained events.
 
 A single transaction covers receipt deduplication, event insert, classification, case creation or update and retention. A retry with the same sensor nonce is suppressed for 24 hours. Agents retain up to 10,000 pending changes locally. Device time is not trusted for event ordering. The server records receipt time. New events beyond the retained 10,000 roll out while sealed snapshots survive.
+
+## CHINNU coordination
+
+CHINNU projects the 100 most recently active, non-closed FLARE cases into an investigation queue. Its read transaction uses indexed lookups for linked event counts, the latest snapshot ID and the decoy state. An extra candidate indicates truncation. Opening the desk makes one API read. Event ingestion, other dashboards and machine feeds incur no assessment pass.
+
+| Priority factor | Points |
+| --- | --- |
+| FLARE severity | High 50, medium 30, low 10 |
+| Last signal received in the past 15 minutes | +10 |
+| At least three matched events in the case | +15 |
+| A different file rule on the identical sensor ID and basename, with last signals at most 30 minutes apart, within the queue | +20 once |
+
+Scores of 75 and above are urgent, 50–74 elevated and lower scores routine. Ties use last signal time, then case ID, newest first. Related cases retain their individual FLARE identities. The score orders operator attention. Shared timing alone does not establish attribution. The desk provides rule-specific investigation prompts, links to the FIREBREAK journal and verified downloads through ASH.
+
+The server recommends `capture_evidence` for an active case with retained events and no snapshot. An enabled decoy with at least two matched visits and an existing snapshot can qualify for `retire_decoy`. Other observations remain available for manual review. Retirement stops collection on that link. CHINNU never revokes a sensor on the basis of a reported filesystem change.
+
+An approval accepts an action, a version and an operator note. The server rechecks the live case and computes eligibility inside the same write transaction as the response, then calls the existing ASH capture or FIREBREAK containment implementation. Retirement also validates the stored snapshot signature and case identity. The approval and action commit together or roll back together. Three additive SQLite indexes support these reads. The existing tables, API contracts and background process count are preserved.
 
 ## Release components
 
