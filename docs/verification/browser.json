@@ -1,0 +1,16 @@
+{
+  "browser": "158.0.8127.0",
+  "signals": 5,
+  "checks": [
+    "Browser sign-in and AGNI rendering",
+    "Browser decoy creation and isolated HTTP 404 ingestion",
+    "Actual sensor process baselines, creates, modifies and removes a fixture over HTTP",
+    "Severity filter and event acknowledgment",
+    "Detection-rule configuration through the browser",
+    "Case decision, snapshot and confirmed scoped sensor revocation",
+    "Browser snapshot download and offline signature verification",
+    "PHOENIX live backup, manifest verification and staged restore CLI",
+    "Dark, light, live system-mode switch and 390px layout without page overflow",
+    "Browser logout and clean page-error log"
+  ]
+}

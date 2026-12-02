@@ -76,3 +76,9 @@ node --check static/app.js
 ```
 
 The optional live exercise runs a throwaway console, listener and sensor. Install Playwright for Python in a test environment, then run `python tests/browser_smoke.py --chromium /path/to/chromium --output ../exercise-captures`. Supply a real Chromium executable and keep captured training data separate from live evidence.
+
+## Field guide and verification
+
+- [Engineering field guide, PDF](docs/FireHothram-Field-Guide.pdf)
+- [Editable field guide, DOCX](docs/FireHothram-Field-Guide.docx)
+- [Verification report](docs/VERIFICATION.md) and [printable PDF](docs/FireHothram-Verification.pdf)

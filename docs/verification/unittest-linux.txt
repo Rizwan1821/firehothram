@@ -1,0 +1,25 @@
+test_flow (test_app.Flow.test_flow) ... ok
+test_anonymous_and_csrf_boundaries (test_operations.Operations.test_anonymous_and_csrf_boundaries) ... ok
+test_backup_restore_revoke_and_reject_corruption (test_operations.Operations.test_backup_restore_revoke_and_reject_corruption) ... ok
+test_case_conflict_and_scoped_containment (test_operations.Operations.test_case_conflict_and_scoped_containment) ... ok
+test_case_window (test_operations.Operations.test_case_window) ... ok
+test_decoy_listener_excludes_control_routes (test_operations.Operations.test_decoy_listener_excludes_control_routes) ... ok
+test_disabled_decoy_and_rate_budget (test_operations.Operations.test_disabled_decoy_and_rate_budget) ... ok
+test_evidence_integrity_and_independent_retention (test_operations.Operations.test_evidence_integrity_and_independent_retention) ... ok
+test_feed_cursor_scope_and_revocation (test_operations.Operations.test_feed_cursor_scope_and_revocation) ... ok
+test_headers_host_and_malformed_json (test_operations.Operations.test_headers_host_and_malformed_json) ... ok
+test_legacy_migration_preserves_ids_and_digests (test_operations.Operations.test_legacy_migration_preserves_ids_and_digests) ... ok
+test_logout_invalidates_copy (test_operations.Operations.test_logout_invalidates_copy) ... ok
+test_parallel_duplicate (test_operations.Operations.test_parallel_duplicate) ... ok
+test_poll_baseline_queue_restart_and_transport (test_operations.Operations.test_poll_baseline_queue_restart_and_transport) ... ok
+test_rate_limit_and_auth_correlation (test_operations.Operations.test_rate_limit_and_auth_correlation) ... ok
+test_retention_keeps_recent_events (test_operations.Operations.test_retention_keeps_recent_events) ... ok
+test_rule_threshold_disable_and_new_case_after_close (test_operations.Operations.test_rule_threshold_disable_and_new_case_after_close) ... ok
+test_server_expiry (test_operations.Operations.test_server_expiry) ... ok
+test_totp_replay_and_rfc_vector (test_operations.Operations.test_totp_replay_and_rfc_vector) ... ok
+test_viewer_analyst_admin (test_operations.Operations.test_viewer_analyst_admin) ... ok
+
+----------------------------------------------------------------------
+Ran 20 tests in 3.782s
+
+OK
