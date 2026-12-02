@@ -1,2 +1,21 @@
-# Security scope
-Alpha for authorized local labs only. Bind to loopback. Decoys contain no credentials, and record only opaque trap identifiers and timestamps. Login throttling uses a keyed source hash. Do not expose the development server publicly. Session cookies are signed, not encrypted; server-side revocation, MFA, recovery, agent isolation and production deployment remain pending. Evidence hashes detect accidental changes, not privileged tampering. Report issues privately via GitHub private vulnerability reporting if enabled. No independent security audit has been performed.
+# Security boundaries
+
+Only monitor directories and decoy placements approved by the asset owner. An event establishes that a registered resource was touched or a sensor reported a change. Link preview services, indexing and ordinary maintenance can produce the same signals.
+
+## Identities and data
+
+Passwords are hashed. New local accounts use Werkzeug scrypt with N=32768, r=8, p=3. Legacy password hashes remain valid. Six-digit TOTP is optional per account and acceptance advances a stored time step. Users enter through an HttpOnly, SameSite=Strict signed cookie carrying a random session identifier. The database holds its digest and a fixed 30-minute expiry. Sign-out and local credential resets revoke stored sessions. Authenticated browser writes and sign-in require a per-session CSRF header. Configure FH_HTTPS=1 only when the operator's browser uses HTTPS. The default trusted Host values are localhost and loopback. Override FH_HOSTS explicitly for any other private endpoint.
+
+Roles are checked on the server. A viewer can read sensitive reports. An analyst can acknowledge signals, write decisions and capture evidence. Administrators can also change rules, issue or revoke machine credentials, create decoys and confirm scoped containment. Local OS access to service secrets is a separate recovery authority. It can reset a password or factor. There is no anonymous account enrollment or web-based reset.
+
+## Evidence and privacy
+
+The event digest covers timestamp, kind, target and severity. The case snapshot HMAC covers the entire serialized snapshot and uses a purpose-derived key. An attacker with the signing secret can produce a new valid signature. The signing key and the database belong to the same trusted operator boundary. The journal and database are mutable by a database administrator. SQLite, backup files, TOTP seeds and exports are not encrypted by the application. Use restricted directories, protected backup storage and storage encryption appropriate for the environment.
+
+The top-level sensor reads metadata and sends basenames. It skips nested directories and symbolic links. A filename can still reveal sensitive information. The sensor does not read file contents or detect reads. It can miss changes between polls and cannot establish who changed a file. Keep each state file and credential bound to one watch root and one operator-approved service.
+
+## Operational limits
+
+The live event ring holds 10,000 rows. The console lists the newest 200, and activity bins use that sample. Cases, evidence and journals persist independently. Monitor disk space, back up and apply an organizational retention procedure. Rate limits protect selected records and password attempts. They do not provide network denial-of-service protection. A machine token holder can submit false telemetry within its scope. A publicly exposed decoy process uses a fixed private collector route; if collection fails, the visitor still receives a 404 and that signal may be lost. The deployment is single-host and lacks a distributed queue, independent timestamp authority or high-availability failover.
+
+Keep the management interface on loopback or behind a separately controlled private access path. Limit ingress and origin reachability at the host firewall. Use a dedicated host or account, test restoration and review dependencies before deployment. No third-party penetration test or production certification is represented. Report a suspected vulnerability privately to the repository owner without posting credentials or real case data.

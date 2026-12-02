@@ -1,0 +1,17 @@
+[Unit]
+Description=FireHothram decoy front end
+After=network.target firehothram.service
+[Service]
+Type=simple
+DynamicUser=yes
+WorkingDirectory=/opt/firehothram
+ExecStart=/opt/firehothram/.venv/bin/python /opt/firehothram/decoy.py
+Restart=on-failure
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectHome=yes
+ProtectSystem=strict
+InaccessiblePaths=-/etc/firehothram -/var/lib/firehothram
+CapabilityBoundingSet=
+[Install]
+WantedBy=multi-user.target

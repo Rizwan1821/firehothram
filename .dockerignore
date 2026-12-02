@@ -1,0 +1,15 @@
+**
+!requirements.txt
+!app.py
+!store.py
+!identity.py
+!settings.py
+!run_local.py
+!manage.py
+!recovery.py
+!setup_local.py
+!decoy.py
+!static/
+!static/**
+!templates/
+!templates/**

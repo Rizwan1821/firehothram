@@ -1,10 +1,196 @@
-const $=id=>document.getElementById(id);
-const csrf=document.querySelector('meta[name=csrf]').content;
-async function api(path,body){const r=await fetch(path,body===undefined?{}:{method:'POST',headers:{'Content-Type':'application/json','X-CSRF':csrf},body:JSON.stringify(body)});if(!r.ok)throw Error('Request failed: '+r.status);return r.json()}
-function status(e){$('status').textContent=e.message||String(e)}
-function action(label,fn){const b=document.createElement('button');b.textContent=label;b.onclick=()=>fn().catch(status);return b}
-function entry(parent,text){const d=document.createElement('div');d.className='entry';d.textContent=text;parent.append(d);return d}
-async function refresh(){const d=await api('/api/overview');$('count').textContent=d.events.length;$('pending').textContent=d.events.filter(e=>!e.reviewed).length;$('traps').replaceChildren();$('events').replaceChildren();for(const t of d.traps){const el=entry($('traps'),t.name+' · '+(t.enabled?'Active':'Disabled')+' · /trap/'+t.id);if(t.enabled)el.append(action('Disable',async()=>{await api('/api/traps/'+t.id+'/disable',{});await refresh()}))}for(const e of d.events){const el=entry($('events'),new Date(e.stamp*1000).toLocaleString()+' · '+e.severity+' · '+e.kind+' · '+e.target);if(!e.reviewed)el.append(action('Review',async()=>{await api('/api/events/'+e.id+'/review',{});await refresh()}))}}
-if($('login'))$('login').onsubmit=async e=>{e.preventDefault();try{await api('/api/login',{password:new FormData(e.target).get('password')});location.reload()}catch(e){status(e)}};
-if($('create')){$('create').onsubmit=async e=>{e.preventDefault();try{await api('/api/traps',{name:new FormData(e.target).get('name')});e.target.reset();await refresh()}catch(e){status(e)}};$('logout').onclick=async()=>{try{await api('/api/logout',{});location.reload()}catch(e){status(e)}};refresh().catch(status);setInterval(()=>refresh().catch(status),15000)}
-const modes=['dark','light','system'];let mode=localStorage.getItem('fh-theme')||'dark';function theme(){document.documentElement.classList.toggle('light',mode==='light'||(mode==='system'&&matchMedia('(prefers-color-scheme: light)').matches));$('theme').textContent='Theme: '+mode}theme();$('theme').onclick=()=>{mode=modes[(modes.indexOf(mode)+1)%3];localStorage.setItem('fh-theme',mode);theme()};
+'use strict';
+const $ = id => document.getElementById(id);
+const csrf = document.querySelector('meta[name=csrf]').content;
+const media = matchMedia('(prefers-color-scheme: light)');
+const theme = $('theme');
+theme.value = localStorage.getItem('fh-theme') || 'system';
+function applyTheme() {
+  document.documentElement.classList.toggle('light', theme.value === 'light' || (theme.value === 'system' && media.matches));
+}
+applyTheme();
+media.addEventListener('change', applyTheme);
+theme.onchange = () => { localStorage.setItem('fh-theme', theme.value); applyTheme(); };
+const fmt = stamp => stamp ? new Date(stamp * 1000).toLocaleString() : 'Never';
+const el = (tag, text, cls) => {
+  const item = document.createElement(tag);
+  if (text !== undefined) item.textContent = text;
+  if (cls) item.className = cls;
+  return item;
+};
+const group = (...nodes) => { const d = el('div'); d.append(...nodes); return d; };
+const notice = message => { $('status').textContent = message; };
+async function api(path, data) {
+  const options = data === undefined ? {} : {method:'POST', headers:{'X-CSRF':csrf,'Content-Type':'application/json'}, body:JSON.stringify(data)};
+  const response = await fetch(path, options);
+  if (!response.ok) {
+    if (response.status === 401 && path !== '/api/login') location.reload();
+    const body = await response.json().catch(() => ({}));
+    throw Error(body.error || ('Request failed (' + response.status + ')'));
+  }
+  return response.json();
+}
+function guarded(fn) {
+  return async event => {
+    event.preventDefault();
+    const target = event.currentTarget;
+    const control = target.tagName === 'FORM' ? target.querySelector('button[type=submit],button:last-child') : target;
+    if (control) control.disabled = true;
+    try { notice(''); await fn(); } catch (err) { notice(err.message); }
+    finally { if (control) control.disabled = false; }
+  };
+}
+function btn(label, fn, cls) {
+  const b = el('button', label, cls); b.type='button'; b.onclick=guarded(fn); return b;
+}
+function download(label, path, file) {
+  const a=el('a',label); a.href=path; a.download=file; return a;
+}
+function panel(title, ...nodes) {
+  const p=el('section',undefined,'panel'); p.append(el('h2',title),...nodes); return p;
+}
+const empty = message => el('p',message,'empty');
+function row(title, subtitle, tail) {
+  const r=el('div',undefined,'row');
+  r.append(group(el('strong',title),el('div',subtitle,'meta')));
+  if(tail) r.append(tail);
+  return r;
+}
+function input(label, name, type='text', max=80) {
+  const l=el('label',label), i=el('input'); i.name=name; i.type=type; i.required=true; i.maxLength=max; l.append(i); return l;
+}
+function select(label,name,values) {
+  const l=el('label',label), s=el('select');s.name=name;s.setAttribute('aria-label',label);
+  for(const [v,t] of values) {const o=el('option',t);o.value=v;s.append(o);}
+  l.append(s);return l;
+}
+function form(fields, label, fn) {
+  const f=el('form'); const b=el('button',label,'primary'); b.type='submit';f.append(...fields,b);
+  f.onsubmit=guarded(()=>fn(Object.fromEntries(new FormData(f)),f));return f;
+}
+function table(headings, records) {
+  const wrap=el('div',undefined,'tablewrap'), t=el('table'), h=el('thead'), tr=el('tr'), body=el('tbody');
+  headings.forEach(x=>tr.append(el('th',x)));h.append(tr);
+  for(const cells of records){const r=el('tr'); for(const value of cells){const td=el('td');if(value instanceof Node)td.append(value);else td.textContent=value;r.append(td);}body.append(r);}
+  t.append(h,body);wrap.append(t);return wrap;
+}
+if ($('login')) $('login').onsubmit=guarded(async()=>{await api('/api/login',Object.fromEntries(new FormData($('login'))));location.reload();});
+let state, caseData, generation=0, selected=null, severity='all', reviewFilter='all';
+const modules={agni:'Command centre',spark:'Event stream',ember:'Decoy inventory',flare:'Detection rules',firebreak:'Incident desk',ash:'Evidence vault',phoenix:'Recovery'};
+function page(){const key=location.hash.slice(1);return Object.hasOwn(modules,key)?key:'agni';}
+const admin=()=>state.user.role==='admin';
+const analyst=()=>state.user.role!=='viewer';
+const tag=s=>el('span',s,'tag');
+async function refresh() {
+  const generationAtStart=++generation, active=page();
+  const newState=await api('/api/overview');
+  const detail=active==='firebreak' && selected ? await api('/api/cases/'+selected) : null;
+  if(generationAtStart!==generation || active!==page())return;
+  state=newState;caseData=detail;render();
+}
+function render(){
+  const active=page();$('module').textContent=active.toUpperCase();$('title').textContent=modules[active];
+  for(const b of document.querySelectorAll('[data-page]')){if(b.dataset.page===active)b.setAttribute('aria-current','page');else b.removeAttribute('aria-current');}
+  $('workspace').replaceChildren(...views[active]());$('workspace').setAttribute('aria-busy','false');
+}
+async function openCase(id){selected=id;if(page()!=='firebreak')location.hash='firebreak';else await refresh();}
+function caseRow(c){return row(c.title,'#'+c.id+' · '+c.status+' · '+c.hits+' events',btn('Inspect',()=>openCase(c.id),'linkbtn'));}
+function chart(events){
+  const svg=document.createElementNS('http://www.w3.org/2000/svg','svg');
+  svg.setAttribute('viewBox','0 0 480 112');svg.setAttribute('class','chart');svg.setAttribute('role','img');svg.setAttribute('aria-label','Recent events by five-minute interval');
+  const add=(tag,attrs,text)=>{const n=document.createElementNS(svg.namespaceURI,tag);for(const [k,v] of Object.entries(attrs))n.setAttribute(k,v);if(text)n.textContent=text;svg.append(n);};
+  const bins=Array(12).fill(0),last=Math.floor(Date.now()/300000);
+  for(const e of events){const i=11-(last-Math.floor(e.stamp/300));if(i>=0 && i<12)bins[i]++;}
+  const max=Math.max(1,...bins);add('line',{x1:0,y1:82,x2:480,y2:82});
+  bins.forEach((v,i)=>{if(v)add('rect',{x:i*40+2,y:82-68*v/max,width:32,height:68*v/max});});
+  add('text',{x:0,y:103},'−55 min');add('text',{x:195,y:103},'Peak '+Math.max(...bins));add('text',{x:450,y:103},'Now');
+  return svg;
+}
+function command(){
+  const m=el('div',undefined,'metrics');
+  for(const [key,title] of [['open','Active incidents'],['pending','Unreviewed events'],['traps','Enabled decoys'],['events','Retained events']]){
+    const d=el('div',undefined,'metric');d.append(el('b',state.counts[key]),el('span',title));m.append(d);
+  }
+  const grid=el('div',undefined,'grid');
+  const cases=state.cases.filter(c=>c.status!=='closed').slice(0,4);
+  grid.append(panel('Signal activity',chart(state.events),el('div','Five-minute intervals · latest 200 events','meta')),
+              panel('Active incidents',...(cases.length?cases.map(caseRow):[empty('No active incidents.')])));
+  return [m,grid,panel('Recent signals',eventTable(state.events.slice(0,5),false))];
+}
+function eventTable(events, editable){
+  if(!events.length)return empty('No matching events.');
+  return table(['Received','Signal','Target','Severity','Review'],events.map(e=>[
+    fmt(e.stamp),e.kind,e.target,tag(e.severity),e.reviewed?'Reviewed':editable && analyst()?
+      btn('Review',async()=>{await api('/api/events/'+e.id+'/review',{});await refresh();},'linkbtn'):'Pending']));
+}
+function stream(){
+  const f=el('div',undefined,'toolbar'), a=select('Severity','severity',['all','high','medium','low'].map(v=>[v,v])),b=select('Review','review',['all','pending','reviewed'].map(v=>[v,v]));
+  a.lastChild.value=severity;b.lastChild.value=reviewFilter;a.onchange=()=>{severity=a.lastChild.value;render();};b.onchange=()=>{reviewFilter=b.lastChild.value;render();};
+  f.append(a,b,download('Download full report','/api/report','firehothram-report.json'));
+  return [panel('Latest 200 events',f,eventTable(state.events.filter(e=>(severity==='all'||e.severity===severity) && (reviewFilter==='all'||Boolean(e.reviewed)===(reviewFilter==='reviewed'))),true)),...clients()];
+}
+function clients(){
+  if(!admin())return [];
+  const out=el('div'),f=form([input('Client name','name'),select('Permission','scope',[['ingest','Sensor · submit changes'],['feed','Integration · read events']])],'Issue token',async data=>{
+    const r=await api('/api/clients',data);await refresh();
+    const box=el('div',undefined,'notice');box.append(el('strong','Copy this token now'),el('pre',r.token),btn('Dismiss',async()=>box.remove()));
+    $('workspace').prepend(box);
+  });
+  for(const c of state.clients)out.append(row(c.name,c.scope+' · '+(c.enabled?'enabled':'revoked')+' · last seen '+fmt(c.last_seen),c.enabled?btn('Revoke',async()=>{if(!confirm('Revoke '+c.name+'?'))return;await api('/api/clients/'+c.id+'/revoke',{});await refresh();}):null));
+  return [panel('Sensors and integrations',f,out)];
+}
+function decoys(){
+  const list=el('div');
+  for(const t of state.traps){const url='/trap/'+t.id;const item=row(t.name,url,t.enabled?tag('Enabled'):tag('Disabled'));if(t.enabled && admin())item.firstChild.append(btn('Disable',async()=>{if(!confirm('Disable '+t.name+'?'))return;await api('/api/traps/'+t.id+'/disable',{});await refresh();},'linkbtn'));list.append(item);}
+  const parts=[];if(admin())parts.push(form([input('Decoy name','name')],'Create decoy',async data=>{await api('/api/traps',data);await refresh();}));
+  parts.push(list);if(!state.traps.length)parts.push(empty('No decoys registered.'));
+  return [panel('URL decoys',...parts)];
+}
+function rules(){
+  return state.rules.map(r=>{
+    const p=panel(r.title,el('p',r.kind+' · '+r.severity+' · '+r.threshold+' event(s) in 5 minutes · '+(r.enabled?'enabled':'disabled'),'meta'));
+    if(admin()){
+      const n=input('Event threshold','threshold','number');n.lastChild.min=1;n.lastChild.max=20;n.lastChild.value=r.threshold;
+      const enabled=el('label','Enabled '),cb=el('input');cb.type='checkbox';cb.checked=Boolean(r.enabled);enabled.append(cb);
+      const f=form([n,enabled],'Save rule',async data=>{await api('/api/rules/'+r.id,{threshold:Number(data.threshold),enabled:cb.checked});await refresh();notice('Rule saved.');});f.className='rule';p.append(f);
+    }return p;
+  });
+}
+function incident(){
+  const list=panel('Recent incidents',...(state.cases.length?state.cases.map(caseRow):[empty('No incidents recorded.')]));
+  if(!caseData)return [list];
+  const c=caseData.case;
+  const detail=panel('#'+c.id+' / '+c.title,row(c.target,fmt(c.first_seen)+' — '+fmt(c.last_seen),tag(c.status)));
+  if(analyst()){
+    const s=select('Status','status',['open','investigating','closed'].map(x=>[x,x]));s.lastChild.value=c.status;
+    detail.append(form([s,input('Decision note','note','text',500)],'Save decision',async data=>{await api('/api/cases/'+c.id,{...data,version:c.version});await refresh();}));
+    detail.append(btn('Capture evidence',async()=>{const e=await api('/api/cases/'+c.id+'/evidence',{});await refresh();notice('Captured evidence #'+e.id+'.');},'linkbtn'));
+  }
+  if(admin() && c.rule!=='auth' && c.status!=='closed'){
+    detail.append(form([input('Containment reason','note','text',500)],c.rule==='decoy'?'Disable linked decoy':'Revoke linked sensor',async data=>{
+      if(!confirm('Apply this containment action to the linked resource?'))return;
+      await api('/api/cases/'+c.id+'/contain',{...data,version:c.version});await refresh();
+    }));
+  }
+  detail.append(el('h3','Decision history'),...caseData.journal.map(j=>row(j.action,j.actor+' · '+fmt(j.stamp)+(j.note?' · '+j.note:''))));
+  return [detail,panel('Linked events',eventTable(caseData.events,true)),list];
+}
+function vault(){
+  const items=state.evidence.map(e=>row('Evidence #'+e.id,'Incident #'+e.case_id+' · '+e.actor+' · '+fmt(e.stamp),
+    download('Download','/api/evidence/'+e.id,'evidence-'+e.id+'.json')));
+  return [panel('Sealed snapshots',...(items.length?items:[empty('Capture a snapshot from an incident to preserve its current evidence.')])),
+    panel('Operational report',download('Download retained events and case summaries','/api/report','firehothram-report.json'))];
+}
+function recovery(){
+  return [panel('Back up the live database',el('p','Run on the service host using its configuration. Choose a new directory and copy the completed bundle to protected storage.'),el('pre','python manage.py backup backups/shift-01\npython manage.py verify-backup backups/shift-01')),
+    panel('Stage a recovery',el('p','Restore into an unused file on the same filesystem as its temporary staging directory. Recovered sessions are cleared and machine clients are revoked.'),el('pre','python manage.py restore backups/shift-01 recovered.sqlite3')),
+    panel('Cut over',el('p','Stop the service, retain the previous database and sidecars, then point FH_DB to the staged file. Verify sign-in, case counts and an evidence export before reconnecting sensors.'))];
+}
+const views={agni:command,spark:stream,ember:decoys,flare:rules,firebreak:incident,ash:vault,phoenix:recovery};
+if($('workspace')){
+  document.querySelectorAll('[data-page]').forEach(b=>b.onclick=()=>{location.hash=b.dataset.page;});
+  $('logout').onclick=guarded(async()=>{await api('/api/logout',{});location.reload();});
+  $('refresh').onclick=guarded(refresh);
+  window.addEventListener('hashchange',()=>{notice('');refresh().catch(e=>notice(e.message));});
+  refresh().catch(e=>notice(e.message));
+  setInterval(()=>{if(!document.hidden && page()==='agni')refresh().catch(e=>notice(e.message));},15000);
+}

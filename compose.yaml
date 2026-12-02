@@ -1,0 +1,36 @@
+services:
+  console:
+    build: .
+    restart: unless-stopped
+    environment:
+      FH_ENV_FILE: /run/secrets/firehothram
+      FH_DB: /var/lib/firehothram/console.sqlite3
+    secrets: [firehothram]
+    volumes: [state:/var/lib/firehothram]
+    ports: ["127.0.0.1:8000:8000"]
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    healthcheck:
+      test: ["CMD","python","-c","import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/',timeout=3).close()"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+  decoy:
+    build: .
+    command: ["python","decoy.py","--container"]
+    environment:
+      FH_COLLECTOR: http://console:8000
+    ports: ["127.0.0.1:8081:8081"]
+    depends_on: [console]
+    restart: unless-stopped
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+volumes:
+  state:
+secrets:
+  firehothram:
+    file: ./deploy-secrets/console.env

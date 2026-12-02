@@ -1,0 +1,22 @@
+[Unit]
+Description=FireHothram operator console
+After=network.target
+[Service]
+Type=simple
+User=firehothram
+Group=firehothram
+WorkingDirectory=/opt/firehothram
+ExecStart=/opt/firehothram/.venv/bin/python /opt/firehothram/run_local.py
+Environment=FH_ENV_FILE=/etc/firehothram/console.env
+Environment=FH_DB=/var/lib/firehothram/console.sqlite3
+StateDirectory=firehothram
+StateDirectoryMode=0700
+UMask=0077
+Restart=on-failure
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectHome=yes
+ProtectSystem=strict
+CapabilityBoundingSet=
+[Install]
+WantedBy=multi-user.target

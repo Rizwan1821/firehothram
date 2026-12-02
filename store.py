@@ -1,0 +1,149 @@
+"""SQLite schema and transactional detection pipeline."""
+import hashlib
+import hmac
+import json
+import os
+import sqlite3
+import time
+from contextlib import contextmanager
+
+DB = os.getenv("FH_DB", "firehothram.sqlite3")
+LIMIT = 10000
+RULES = (
+    ("decoy", "Decoy opened", "decoy_access", "high", 1),
+    ("auth", "Repeated sign-in failure", "login_failure", "medium", 3),
+    ("file", "Watched file changed", "file_changed", "medium", 1),
+    ("missing", "Watched file removed", "file_removed", "high", 1),
+    ("new", "File appeared", "file_created", "low", 1),
+)
+
+
+def now():
+    return int(time.time())
+
+
+def canonical(value):
+    return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=True).encode()
+
+
+def digest(value):
+    return hashlib.sha256(value.encode()).hexdigest()
+
+
+def seal(payload):
+    key = hmac.digest(os.environ["FH_SECRET"].encode(), b"firehothram/evidence/v1", "sha256")
+    return hmac.new(key, payload, hashlib.sha256).hexdigest()
+
+
+@contextmanager
+def db(write=False):
+    c = sqlite3.connect(DB, timeout=10)
+    c.row_factory = sqlite3.Row
+    try:
+        c.execute("PRAGMA foreign_keys=ON")
+        if write:
+            c.execute("BEGIN IMMEDIATE")
+        with c:
+            yield c
+    finally:
+        c.close()
+
+
+def rows(c, sql, args=()):
+    return [dict(r) for r in c.execute(sql, args)]
+
+
+def init():
+    with db() as c:
+        c.execute("PRAGMA journal_mode=WAL")
+        c.executescript("""
+        CREATE TABLE IF NOT EXISTS traps(id TEXT PRIMARY KEY,name TEXT NOT NULL,enabled INTEGER NOT NULL DEFAULT 1);
+        CREATE TABLE IF NOT EXISTS events(id INTEGER PRIMARY KEY,stamp INTEGER,kind TEXT,target TEXT,severity TEXT,digest TEXT,reviewed INTEGER DEFAULT 0);
+        CREATE TABLE IF NOT EXISTS attempts(source TEXT,stamp INTEGER);
+        CREATE INDEX IF NOT EXISTS attempts_time ON attempts(stamp);
+        CREATE TABLE IF NOT EXISTS users(name TEXT PRIMARY KEY,password TEXT NOT NULL,role TEXT NOT NULL,otp TEXT,last_step INTEGER DEFAULT -1);
+        CREATE TABLE IF NOT EXISTS sessions(token TEXT PRIMARY KEY,user TEXT REFERENCES users(name),expires INTEGER NOT NULL);
+        CREATE TABLE IF NOT EXISTS clients(id TEXT PRIMARY KEY,name TEXT,scope TEXT,token TEXT UNIQUE,enabled INTEGER DEFAULT 1,last_seen INTEGER);
+        CREATE TABLE IF NOT EXISTS receipts(client TEXT,nonce TEXT,stamp INTEGER,PRIMARY KEY(client,nonce));
+        CREATE INDEX IF NOT EXISTS receipts_time ON receipts(stamp);
+        CREATE TABLE IF NOT EXISTS rules(id TEXT PRIMARY KEY,title TEXT,kind TEXT UNIQUE,severity TEXT,threshold INTEGER,enabled INTEGER DEFAULT 1);
+        CREATE TABLE IF NOT EXISTS cases(id INTEGER PRIMARY KEY,rule TEXT,target TEXT,title TEXT,severity TEXT,status TEXT,first_seen INTEGER,last_seen INTEGER,hits INTEGER,version INTEGER DEFAULT 1);
+        CREATE INDEX IF NOT EXISTS cases_group ON cases(rule,target,last_seen);
+        CREATE TABLE IF NOT EXISTS context(event INTEGER PRIMARY KEY REFERENCES events(id) ON DELETE CASCADE,asset TEXT,detail TEXT,case_id INTEGER REFERENCES cases(id));
+        CREATE INDEX IF NOT EXISTS context_asset ON context(asset,event);
+        CREATE TABLE IF NOT EXISTS journal(id INTEGER PRIMARY KEY,case_id INTEGER REFERENCES cases(id),stamp INTEGER,actor TEXT,action TEXT,note TEXT);
+        CREATE TABLE IF NOT EXISTS evidence(id INTEGER PRIMARY KEY,case_id INTEGER REFERENCES cases(id),stamp INTEGER,actor TEXT,payload TEXT,signature TEXT);
+        CREATE TABLE IF NOT EXISTS buckets(bucket TEXT PRIMARY KEY,window INTEGER,count INTEGER);
+        """)
+        c.executemany("INSERT OR IGNORE INTO rules(id,title,kind,severity,threshold) VALUES(?,?,?,?,?)",
+                      RULES)
+        c.execute("INSERT OR IGNORE INTO users(name,password,role) VALUES('admin',?,'admin')",
+                  (os.environ["FH_PASSWORD_HASH"], ))
+
+
+def budget(c, bucket, seconds, limit):
+    window = now() // seconds
+    c.execute(
+        """INSERT INTO buckets VALUES(?,?,1) ON CONFLICT(bucket) DO UPDATE SET
+               count=CASE WHEN window=excluded.window THEN count+1 ELSE 1 END,window=excluded.window""",
+        (bucket, window))
+    return c.execute("SELECT count FROM buckets WHERE bucket=?", (bucket, )).fetchone()[0] <= limit
+
+
+def journal(c, case, actor, action, note=""):
+    c.execute("INSERT INTO journal(case_id,stamp,actor,action,note) VALUES(?,?,?,?,?)",
+              (case, now(), actor, action, note))
+
+
+def event_digest(stamp, kind, target, severity):
+    return hashlib.sha256(canonical([stamp, kind, target, severity])).hexdigest()
+
+
+def record(c, kind, target, severity, asset=None, detail=""):
+    stamp = now()
+    asset = asset or target
+    eid = c.execute(
+        "INSERT INTO events(stamp,kind,target,severity,digest) VALUES(?,?,?,?,?)",
+        (stamp, kind, target, severity, event_digest(stamp, kind, target, severity))).lastrowid
+    c.execute("INSERT INTO context(event,asset,detail) VALUES(?,?,?)", (eid, asset, detail))
+    rule = c.execute("SELECT * FROM rules WHERE kind=? AND enabled=1", (kind, )).fetchone()
+    if rule:
+        correlate(c, rule, asset, stamp, eid)
+    c.execute("DELETE FROM events WHERE id <= (SELECT id FROM events ORDER BY id DESC LIMIT 1 OFFSET ?)",
+              (LIMIT, ))
+    return eid
+
+
+def correlate(c, rule, asset, stamp, eid):
+    case = c.execute(
+        """SELECT id FROM cases WHERE rule=? AND target=? AND status!='closed' AND last_seen>=?
+                     ORDER BY id DESC LIMIT 1""", (rule["id"], asset, stamp - 1800)).fetchone()
+    if case:
+        cid = case[0]
+        c.execute("UPDATE cases SET hits=hits+1,last_seen=?,version=version+1 WHERE id=?", (stamp, cid))
+        c.execute("UPDATE context SET case_id=? WHERE event=?", (cid, eid))
+        return
+    candidates = list(
+        c.execute(
+            """SELECT e.id,e.stamp FROM events e JOIN context x ON x.event=e.id
+            WHERE x.asset=? AND e.kind=? AND x.case_id IS NULL AND e.stamp>=? ORDER BY e.id DESC LIMIT ?""",
+            (asset, rule["kind"], stamp - 300, rule["threshold"])))
+    if len(candidates) < rule["threshold"]:
+        return
+    cid = c.execute(
+        """INSERT INTO cases(rule,target,title,severity,status,first_seen,last_seen,hits)
+                    VALUES(?,?,?,?,'open',?,?,?)""",
+        (rule["id"], asset, rule["title"], rule["severity"], candidates[-1]["stamp"], stamp,
+         len(candidates))).lastrowid
+    c.executemany("UPDATE context SET case_id=? WHERE event=?", [(cid, r["id"]) for r in candidates])
+    journal(c, cid, "FLARE", "opened")
+
+
+def event_rows(c, clause="", args=()):
+    result = rows(
+        c, """SELECT e.*,x.asset,x.detail,x.case_id FROM events e
+                  LEFT JOIN context x ON x.event=e.id """ + clause, args)
+    for r in result:
+        expected = event_digest(r["stamp"], r["kind"], r["target"], r["severity"])
+        r["integrity_ok"] = hmac.compare_digest(r["digest"] or "", expected)
+    return result

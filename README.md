@@ -1,43 +1,78 @@
 # FireHothram — Ember Trap
 
-**Detect. Contain. Protect.**
+<img src="static/logo.webp" width="80" alt="Approved FireHothram flame logo">
 
-A RIZ defensive cybersecurity project for authorized local monitoring and deception-based security education.
+**Detect. Contain. Protect.** A RIZ operator console for authorized defensive deception, file-change monitoring and incident response. One Flask application, an SQLite database, a restricted decoy listener and a Python polling agent. The console starts with an empty inventory and real counters.
 
-## v0.1.0-alpha — direct repository implementation
+| Module | Operator workflow |
+| --- | --- |
+| AGNI | Read system totals, inspect the latest signals and switch appearance. |
+| SPARK | Review events, register sensors and issue dedicated event-feed credentials. |
+| EMBER | Place opaque decoy links inside approved resources and retire them. |
+| FLARE | Tune five event rules. Group matching signals into cases per asset. |
+| FIREBREAK | Record investigation decisions, disable the linked decoy or revoke the linked sensor. |
+| ASH | Capture a case, verify and export its signed snapshot, or download the operational JSON report. |
+| PHOENIX | Back up a running database, verify the bundle and restore to a new file. |
 
-Create harmless decoy URLs, record interactions and failed logins, review security events and export JSON evidence with SHA-256 integrity checks. Uses Python, Flask, SQLite and a responsive HTML/CSS/JavaScript interface.
+## Run on Windows or Linux
 
-## Quick start
+Use Python 3.11+ with SQLite, Git or the release ZIP, and a current browser. Extract the ZIP before launching. Run these commands from the repository root.
 
-Requires Python 3.11+ and Git.
+**Windows PowerShell**
 
-```sh
-git clone https://github.com/Rizwan1821/firehothram.git
-cd firehothram
-python -m venv .venv
+```powershell
+py -3 -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+.\.venv\Scripts\python.exe setup_local.py
+.\.venv\Scripts\python.exe run_local.py
 ```
 
-Activate the virtual environment: Linux/macOS: `source .venv/bin/activate`; Windows PowerShell: `.\.venv\Scripts\Activate.ps1`.
+**Linux / Parrot OS**
 
 ```sh
-python -m pip install -r requirements.txt
-python setup_local.py
-python run_local.py
+python3 -m venv .venv
+.venv/bin/python -m pip install -r requirements.txt
+.venv/bin/python setup_local.py
+.venv/bin/python run_local.py
 ```
 
-Open http://127.0.0.1:8000 and enter your chosen password. Create a decoy and open its displayed path on the same localhost origin. The decoy intentionally returns 404. Review the event on the dashboard.
+Open **http://127.0.0.1:8000**. Sign in as `admin` with the password you chose. A subsequent launch needs only the last command or the matching script in `deploy/`. Local configuration lives in `.env`. Restrict the directory and its files to the service account, especially on Windows where POSIX creation modes do not set an NTFS ACL.
 
-## Tests
+Create a decoy in EMBER, open its path once and refresh AGNI. The 404 is intentional. In FIREBREAK inspect the resulting case, add a decision note and capture evidence. ASH downloads a JSON envelope that the host can verify with `python manage.py verify-evidence evidence-1.json`.
+
+## Existing alpha installations
+
+Stop the old process and preserve the complete database and its SQLite sidecars plus the original secret file. Use the same `FH_DB` and `FH_SECRET` for the new process. Startup creates additional tables and seeds the existing admin password hash once. Legacy events keep their identifiers, digests and review state. New authentication requires a fresh login. Use `manage.py password admin` for subsequent password changes. Never launch two versions against the same live database.
+
+## Operate
+
+Use the virtual environment's Python wherever a command says `python`.
 
 ```sh
-python -m unittest discover -s tests
+python manage.py add-user triage analyst
+python manage.py enroll-mfa triage
+python manage.py backup backups/shift-01
+python manage.py verify-backup backups/shift-01
+python manage.py restore backups/shift-01 recovered.sqlite3
 ```
 
-Test code is included; execution has not yet been verified.
+Create the parent `backups` directory first. The backup child and the restored filename must be unused. Preserve the signing secret separately. Restore clears browser sessions and revokes machine clients. Reconcile account credentials and factor enrollment with changes made after the backup.
 
-## Limitations
+For agents, issue an **ingest** token in SPARK. Set the private environment variable `FH_AGENT_TOKEN` on the authorized host. Point the command at a dedicated, non-recursive watch directory with a state file outside it.
 
-This is a separately implemented alpha, not a byte-for-byte upload of the earlier ZIP. The approved raster logo has not been transferred. File-monitoring agent, MFA, server-side session revocation, advanced incident correlation, backup, PDF/DOCX guides and production deployment are pending. Do not expose the development server publicly. No independent security audit has been completed.
+```sh
+python agent/monitor.py ./watch --state ./sensor-state.sqlite3 --url http://127.0.0.1:8000
+```
 
-See [architecture](docs/ARCHITECTURE.md) and [security scope](SECURITY.md).
+For integrations, issue a **feed** token and poll `GET /api/feed?after=0` with `Authorization: Bearer TOKEN`. Persist the returned `next` cursor after local processing. Use an SSH tunnel or authenticated HTTPS transport for remote work. The console never needs a destination URL or external service credentials to deliver this feed.
+
+## Deployment and tests
+
+See [deployment](docs/DEPLOYMENT.md), [architecture and API](docs/ARCHITECTURE.md) and [security boundaries](SECURITY.md). Native startup uses Waitress on loopback. The optional public listener exposes a restricted decoy surface. Keep the console private.
+
+```sh
+python -m unittest discover -s tests -v
+node --check static/app.js
+```
+
+The optional live exercise runs a throwaway console, listener and sensor. Install Playwright for Python in a test environment, then run `python tests/browser_smoke.py --chromium /path/to/chromium --output ../exercise-captures`. Supply a real Chromium executable and keep captured training data separate from live evidence.

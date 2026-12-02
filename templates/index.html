@@ -1,1 +1,24 @@
-<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="csrf" content="{{ csrf }}"><title>FireHothram — Ember Trap</title><link rel="stylesheet" href="/static/style.css"><script defer src="/static/app.js"></script></head><body><header><strong>FireHothram</strong><span>EMBER TRAP / ALPHA</span><button id="theme">Theme</button></header><main><aside><h2>AGNI</h2><p>Security command centre</p><p>Detect. Contain. Protect.</p></aside><section><h1>Security overview</h1><p id="status" role="status"></p>{% if admin %}<button id="logout">Sign out</button><div class="metrics"><article><small>Recent events</small><h2 id="count">—</h2></article><article><small>Unreviewed</small><h2 id="pending">—</h2></article></div><h2>EMBER / Decoys</h2><form id="create"><label>Decoy name <input name="name" required maxlength="80"></label><button>Create</button></form><div id="traps"></div><h2>SPARK / Event stream</h2><a href="/api/report" download="events.json">Export evidence JSON</a><div id="events"></div>{% else %}<form id="login"><label>Administrator password <input type="password" name="password" required autocomplete="current-password"></label><button>Sign in</button></form>{% endif %}</section></main><footer>Local defensive monitoring · Authorized environments only</footer></body></html>
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="csrf" content="{{ csrf }}"><title>FireHothram — Ember Trap</title>
+<link rel="icon" href="/static/logo.webp"><link rel="stylesheet" href="/static/style.css"><script defer src="/static/app.js"></script>
+</head><body>
+{% set modules = [('agni','AGNI','Command centre'),('spark','SPARK','Event stream'),('ember','EMBER','Decoy inventory'),('flare','FLARE','Detection rules'),('firebreak','FIREBREAK','Incident desk'),('ash','ASH','Evidence vault'),('phoenix','PHOENIX','Recovery')] %}
+<div class="shell {% if not user %}gate{% endif %}">
+<aside><div class="brand"><img src="/static/logo.webp" alt=""><div><b>FireHothram</b><small>EMBER TRAP</small></div></div>
+{% if user %}<nav aria-label="Modules">{% for key,code,name in modules %}<button class="nav" data-page="{{ key }}"><small>{{ code }}</small>{{ name }}</button>{% endfor %}</nav>
+<div class="identity"><small>OPERATOR</small><strong>{{ user.name }}</strong><span>{{ user.role }}</span><button id="logout">Sign out</button></div>
+{% else %}<div class="motto">Detect.<br>Contain.<br><em>Protect.</em></div>{% endif %}</aside>
+<main><header><span>RIZ &nbsp; / &nbsp; DEFENSIVE OPERATIONS</span><label class="appearance">Appearance <select id="theme" aria-label="Appearance"><option value="system">System</option><option value="dark">Dark</option><option value="light">Light</option></select></label></header>
+<div class="body"><div id="status" role="status" aria-live="polite"></div>
+{% if not user %}
+<section class="signin"><small>OPERATOR ACCESS</small><h1>Sign in</h1><form id="login">
+<label>Username<input name="username" autocomplete="username" value="admin" required maxlength="64"></label>
+<label>Password<input type="password" name="password" autocomplete="current-password" required maxlength="512"></label>
+<label>Authenticator code <span class="hint">If enrolled</span><input name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="6"></label>
+<button class="primary">Sign in</button></form></section>
+{% else %}
+<div class="section-head"><div><small id="module"></small><h1 id="title">Command centre</h1></div><button id="refresh">Refresh</button></div>
+<div id="workspace" aria-busy="true"></div>
+{% endif %}</div><footer>FireHothram <span>Ember Trap / RIZ</span></footer></main></div></body></html>

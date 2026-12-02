@@ -1,0 +1,9 @@
+{$FH_DECOY_DOMAIN} {
+    @decoy path /trap/*
+    handle @decoy {
+        reverse_proxy 127.0.0.1:8081
+    }
+    handle {
+        respond "Resource unavailable" 404
+    }
+}
