@@ -17,6 +17,26 @@ jobs:
       - run: python -m pip install -r requirements.txt
       - run: python -m unittest discover -s tests -v
       - run: node --check static/app.js
+      - name: Boot native Windows launcher
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          python -m venv --system-site-packages .venv
+          $env:FH_SECRET = python -c "import secrets; print(secrets.token_hex(48))"
+          $env:FH_PASSWORD_HASH = python -c "import secrets; from werkzeug.security import generate_password_hash; print(generate_password_hash(secrets.token_urlsafe(32)))"
+          $env:FH_DB = Join-Path $env:RUNNER_TEMP "console.sqlite3"
+          $proc = Start-Process pwsh -ArgumentList "-NoProfile","-File","deploy/start-windows.ps1" -PassThru
+          try {
+            $ready = $false
+            for ($attempt = 0; $attempt -lt 30; $attempt++) {
+              try { $ready = (Invoke-WebRequest http://127.0.0.1:8000/ -TimeoutSec 2).Content.Contains("FireHothram") } catch {}
+              if ($ready) { break }
+              Start-Sleep -Seconds 1
+            }
+            if (!$ready) { throw "Windows sign-in page did not start" }
+          } finally {
+            if (!$proc.HasExited) { taskkill /T /F /PID $proc.Id }
+          }
   container:
     runs-on: ubuntu-latest
     steps:

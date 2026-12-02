@@ -1,13 +1,11 @@
 """Defensive allow/deny and recovery contracts, all with throwaway state."""
 import base64
 import concurrent.futures
-import hashlib
-import io
-import json
 import os
 import sqlite3
 import tempfile
 import unittest
+from contextlib import closing
 from pathlib import Path
 from unittest.mock import patch
 
@@ -243,7 +241,7 @@ class Operations(unittest.TestCase):
         self.assertEqual(verify(b)["format"], 1)
         target = self.root / "restored.sqlite3"
         restore(b, target)
-        with sqlite3.connect(target) as c:
+        with closing(sqlite3.connect(target)) as c:
             self.assertEqual(c.execute("SELECT hits FROM cases").fetchone()[0], 1)
             self.assertEqual(c.execute("SELECT count(*) FROM sessions").fetchone()[0], 0)
             self.assertEqual(c.execute("SELECT enabled FROM clients").fetchone()[0], 0)
