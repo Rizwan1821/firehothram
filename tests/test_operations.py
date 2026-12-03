@@ -1,4 +1,3 @@
-"""Defensive allow/deny and recovery contracts, all with throwaway state."""
 import base64
 import concurrent.futures
 import os
