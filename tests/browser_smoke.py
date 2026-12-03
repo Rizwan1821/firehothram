@@ -257,6 +257,8 @@ def main():
             page.get_by_role("button", name="Approve response").click()
             expect(page.get_by_role("status")).to_contain_text("Approval recorded")
             expect(page.get_by_role("link", name="Download ASH evidence", exact=False)).to_be_visible()
+            expect(page.get_by_role("heading", name=f"Investigation / #{decoy_case['id']}")).to_be_focused()
+            page.screenshot(path=args.output / "chinnu-response.png", full_page=True)
             assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
             checks.append("CHINNU mobile queue, related-case navigation, cancellation, approval and signed evidence")
             page.get_by_role("button", name="Sign out").click()

@@ -159,6 +159,7 @@ function intelligenceBrief(c) {
         if (!confirm(label + ' for case #' + c.id + '?')) return;
         await api('/api/chinnu/cases/' + c.id + '/approve', {...data, action, version:c.version});
         await refresh();
+        if (page() === 'chinnu') $('investigation-title')?.focus();
         notice('Approval recorded in case #' + c.id + '.');
       }));
     } else summary.append(el('p', 'Administrator approval required.', 'meta'));

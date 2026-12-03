@@ -19,6 +19,8 @@
 
 *Silent by nature. Powerful by purpose.*
 
+![CHINNU after an administrator approved a signed evidence capture in the controlled local fixture](docs/images/chinnu-response.png)
+
 Open **CHINNU → Intelligence desk** in the console. Each alert explains its priority and shows the retained event count, related cases and the next investigation step. For example, a change and removal reported by the same sensor for the same file can surface together. Open FIREBREAK for the timeline or download the signed ASH snapshot.
 
 All operator roles can review the queue. An administrator can approve evidence capture or, for a repeatedly visited decoy with a snapshot, retire its link after confirming the placement is no longer needed. Approval requires a reason and is recorded in the case journal. Assessments run when the desk opens or refreshes. Notifications stay in the console.
