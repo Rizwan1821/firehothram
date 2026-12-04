@@ -1,4 +1,4 @@
-"""Poll one authorized directory. Only change type, basename and event ID leave the agent."""
+"""Poll one authorized directory and send file metadata and sensor health."""
 import argparse
 import json
 import os
@@ -24,6 +24,7 @@ def open_state(path):
         CREATE TABLE IF NOT EXISTS baseline(name TEXT PRIMARY KEY,mtime INTEGER,size INTEGER);
         CREATE TABLE IF NOT EXISTS pending(seq INTEGER PRIMARY KEY,nonce TEXT UNIQUE,kind TEXT,name TEXT);
         CREATE TABLE IF NOT EXISTS meta(root TEXT);
+        CREATE TABLE IF NOT EXISTS health_clock(slot INTEGER PRIMARY KEY CHECK(slot=1), sent INTEGER);
     """)
     return c
 
@@ -72,23 +73,42 @@ def endpoint(url):
     return url.rstrip("/") + "/api/ingest"
 
 
+def post(opener, url, token, payload):
+    req = request.Request(url, data=json.dumps(payload).encode(),
+                          headers={"Content-Type": "application/json", "Authorization": "Bearer " + token})
+    return opener.open(req, timeout=5)
+
+
 def flush(c, url, token):
     opener = request.build_opener(NoRedirect())
     for seq, nonce, kind, name in c.execute("SELECT * FROM pending ORDER BY seq LIMIT 100").fetchall():
-        data = json.dumps(dict(event_id=nonce, kind=kind, name=name)).encode()
-        req = request.Request(url,
-                              data=data,
-                              headers={
-                                  "Content-Type": "application/json",
-                                  "Authorization": "Bearer " + token
-                              })
-        with opener.open(req, timeout=5) as response:
+        with post(opener, url, token, dict(event_id=nonce, kind=kind, name=name)) as response:
             reply = json.loads(response.read(2048))
-            if not (response.status == 201 and type(reply.get("id")) is int
+            if not isinstance(reply, dict) or not (response.status == 201 and type(reply.get("id")) is int
                     or response.status == 200 and reply.get("duplicate") is True):
                 raise ValueError("Unexpected acknowledgement.")
         with c:
             c.execute("DELETE FROM pending WHERE seq=?", (seq, ))
+
+
+def report_health(c, url, token, cadence, scan_ok, delivery_ok):
+    stamp = int(time.time())
+    last = c.execute("SELECT sent FROM health_clock WHERE slot=1").fetchone()
+    if last and 0 <= stamp - last[0] < cadence:
+        return
+    pending = c.execute("SELECT count(*) FROM pending").fetchone()[0]
+    health = dict(cadence=cadence, pending=pending, scan_ok=scan_ok, delivery_ok=delivery_ok)
+    try:
+        with post(request.build_opener(NoRedirect()), url, token, health) as response:
+            if response.status != 204:
+                raise ValueError("Unexpected heartbeat acknowledgement.")
+    except error.HTTPError as exc:
+        # An older console can still accept file events.
+        if exc.code != 404:
+            raise
+        exc.close()
+    with c:
+        c.execute("INSERT OR REPLACE INTO health_clock VALUES(1,?)", (stamp,))
 
 
 def main():
@@ -101,26 +121,39 @@ def main():
     a = p.parse_args()
     folder = a.folder.resolve(strict=True)
     path = a.state.resolve()
-    if not folder.is_dir() or path.is_relative_to(folder) or a.interval < 1:
-        p.error("Use a directory, external state file and interval >= 1 second.")
+    if not folder.is_dir() or path.is_relative_to(folder) or not 1 <= a.interval <= 86400:
+        p.error("Use a directory, external state file and a poll interval from 1 to 86400 seconds.")
     token = os.getenv("FH_AGENT_TOKEN")
     if not token: p.error("Set FH_AGENT_TOKEN.")
     os.umask(0o077)
     url = endpoint(a.url)
     c = open_state(path)
+    # Report once per whole number of polling cycles, including when the directory is quiet.
+    cadence = ((60 + a.interval - 1) // a.interval) * a.interval
+    next_report = 0
     while True:
-        failed = False
+        scan_ok = delivery_ok = health_ok = True
         try:
             scan(folder, c)
         except (OSError, ValueError, sqlite3.Error) as exc:
             print("Scan:", exc, file=sys.stderr)
-            failed = True
+            scan_ok = False
         try:
             flush(c, url, token)
         except (OSError, ValueError, sqlite3.Error) as exc:
             print("Delivery:", exc, file=sys.stderr)
-            failed = True
-        if a.once: return int(failed)
+            delivery_ok = False
+        if time.monotonic() >= next_report:
+            try:
+                report_health(c, a.url.rstrip("/") + "/api/sensors/heartbeat", token, cadence,
+                              scan_ok, delivery_ok)
+            except (OSError, ValueError, sqlite3.Error) as exc:
+                print("Heartbeat:", exc, file=sys.stderr)
+                health_ok = False
+            next_report = time.monotonic() + cadence
+        if a.once:
+            c.close()
+            return int(not (scan_ok and delivery_ok and health_ok))
         time.sleep(a.interval)
 
 

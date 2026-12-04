@@ -133,7 +133,15 @@ def overview():
             events=event_rows(c, "ORDER BY e.id DESC LIMIT 200"),
             cases=rows(c, "SELECT * FROM cases ORDER BY last_seen DESC,id DESC LIMIT 100"),
             rules=rows(c, "SELECT * FROM rules ORDER BY id"),
-            clients=rows(c, "SELECT id,name,scope,enabled,last_seen FROM clients ORDER BY name")
+            clients=rows(c, """SELECT c.id,c.name,c.scope,c.enabled,c.last_seen,
+                        h.received AS heartbeat_at,h.pending,h.scan_ok,h.delivery_ok,h.cadence,
+                        CASE WHEN c.scope!='ingest' THEN NULL
+                             WHEN c.enabled=0 THEN 'revoked'
+                             WHEN h.client IS NULL THEN 'unreported'
+                             WHEN h.received+3*h.cadence<? THEN 'overdue'
+                             WHEN h.scan_ok=0 OR h.delivery_ok=0 THEN 'degraded'
+                             ELSE 'reporting' END AS health
+                       FROM clients c LEFT JOIN heartbeats h ON h.client=c.id ORDER BY c.name""", (now(),))
             if g.user["role"] == "admin" else [],
             evidence=rows(c, "SELECT id,case_id,actor,stamp FROM evidence ORDER BY id DESC LIMIT 100"))
 
@@ -378,6 +386,27 @@ def machine(c, scope):
     if client["scope"] != scope: abort(403)
     c.execute("UPDATE clients SET last_seen=? WHERE id=?", (now(), client["id"]))
     return client["id"]
+
+
+@app.post("/api/sensors/heartbeat")
+def heartbeat():
+    with db(write=True) as c:
+        cid = machine(c, "ingest")
+        data = body()
+        cadence, pending = data.get("cadence"), data.get("pending")
+        scan_ok, delivery_ok = data.get("scan_ok"), data.get("delivery_ok")
+        if (type(cadence) is not int or not 60 <= cadence <= 86400
+                or type(pending) is not int or not 0 <= pending <= 10000
+                or type(scan_ok) is not bool or type(delivery_ok) is not bool):
+            abort(400, "Invalid heartbeat interval, queue count or poll outcome.")
+        if not budget(c, "heartbeat:" + cid, 60, 4):
+            return jsonify(error="Rate limited"), 429
+        c.execute("""INSERT INTO heartbeats(client,received,cadence,scan_ok,delivery_ok,pending)
+                     VALUES(?,?,?,?,?,?) ON CONFLICT(client) DO UPDATE SET
+                     received=excluded.received,cadence=excluded.cadence,scan_ok=excluded.scan_ok,
+                     delivery_ok=excluded.delivery_ok,pending=excluded.pending""",
+                  (cid, now(), cadence, scan_ok, delivery_ok, pending))
+    return "", 204
 
 
 @app.post("/api/ingest")

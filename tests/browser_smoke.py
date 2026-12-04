@@ -155,6 +155,10 @@ def main():
                                capture_output=True)
 
             poll()
+            assert api("/api/overview")["clients"][0]["health"] == "reporting"
+            page.get_by_role("button", name="Refresh", exact=True).click()
+            expect(page.get_by_text("0 queued", exact=False)).to_be_visible()
+            checks.append("Idle sensor reports a heartbeat and queue depth in SPARK")
             a_file = watch / "quarterly-ledger.txt"
             a_file.write_text("exercise")
             poll()

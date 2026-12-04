@@ -77,6 +77,8 @@ For agents, issue an **ingest** token in SPARK. Set the private environment vari
 python agent/monitor.py ./watch --state ./sensor-state.sqlite3 --url http://127.0.0.1:8000
 ```
 
+SPARK shows each sensor's last heartbeat, local queue depth and whether its latest scan and delivery succeeded. A quiet, regularly reporting sensor stays visible. After three missed intervals its status becomes overdue. Older agents remain compatible and show **unreported** until upgraded.
+
 For integrations, issue a **feed** token and poll `GET /api/feed?after=0` with `Authorization: Bearer TOKEN`. Persist the returned `next` cursor after local processing. Use an SSH tunnel or authenticated HTTPS transport for remote work. The console never needs a destination URL or external service credentials to deliver this feed.
 
 ## Deployment and tests

@@ -205,7 +205,15 @@ function clients(){
     const box=el('div',undefined,'notice');box.append(el('strong','Copy this token now'),el('pre',r.token),btn('Dismiss',async()=>box.remove()));
     $('workspace').prepend(box);
   });
-  for(const c of state.clients)out.append(row(c.name,c.scope+' · '+(c.enabled?'enabled':'revoked')+' · last seen '+fmt(c.last_seen),c.enabled?btn('Revoke',async()=>{if(!confirm('Revoke '+c.name+'?'))return;await api('/api/clients/'+c.id+'/revoke',{});await refresh();}):null));
+  for(const c of state.clients){
+    const details=[c.scope,c.health || (c.enabled?'enabled':'revoked'),'last contact '+fmt(c.last_seen)];
+    if(c.heartbeat_at){
+      details.push('last heartbeat '+fmt(c.heartbeat_at), c.pending+' queued');
+      if(!c.scan_ok)details.push('last scan failed');
+      if(!c.delivery_ok)details.push('last delivery failed');
+    }
+    out.append(row(c.name,details.join(' · '),c.enabled?btn('Revoke',async()=>{if(!confirm('Revoke '+c.name+'?'))return;await api('/api/clients/'+c.id+'/revoke',{});await refresh();}):null));
+  }
   return [panel('Sensors and integrations',f,out)];
 }
 function decoys(){

@@ -21,6 +21,7 @@ flowchart TD
 | POST /api/traps, /api/traps/{id}/disable | Admin and CSRF | Create or retire a decoy. |
 | POST /api/clients, /api/clients/{id}/revoke | Admin and CSRF | Issue a secret once, or revoke it. |
 | POST /api/ingest | Bearer ingest | Accept event_id, kind and name. Return 201 or duplicate acknowledgment. |
+| POST /api/sensors/heartbeat | Bearer ingest | Accept integer cadence (60–86400 seconds), pending (0–10000), boolean scan_ok and delivery_ok. Return 204. Allow four reports per minute per sensor, independently of event delivery. |
 | GET /api/feed?after=N | Bearer feed | Ascending pages up to 100 with next and oldest. |
 | POST /api/events/{id}/review | Analyst and CSRF | Mark an event reviewed independently of case state. |
 | GET /api/chinnu | Viewer or higher | Read the ranked queue, assessment factors, case links and current recommendations. |
@@ -37,6 +38,8 @@ flowchart TD
 A decoy groups by opaque ID, failed sign-ins by keyed source pseudonym, and sensor changes by client ID plus basename. When an enabled rule reaches its threshold across unassigned events of the same kind and asset within five minutes, the app opens a case and links the contributing events. An active case receives later matching events while the preceding case hit is at most 30 minutes old. A closed case is never silently reopened. Disabling a rule affects future evaluations. It does not remove retained events.
 
 A single transaction covers receipt deduplication, event insert, classification, case creation or update and retention. A retry with the same sensor nonce is suppressed for 24 hours. Agents retain up to 10,000 pending changes locally. Device time is not trusted for event ordering. The server records receipt time. New events beyond the retained 10,000 roll out while sealed snapshots survive.
+
+SPARK keeps one heartbeat per ingest client, visible to administrators. A regular agent reports its latest poll after at least 60 seconds, rounded up to a whole poll interval. The server marks a report overdue after three declared intervals. A failed scan or delivery marks the latest report degraded. An older agent that only sends file changes stays unreported. For scheduled single polls, set `--interval` to the scheduler interval so the deadline matches the schedule. Only the queue count and two outcome flags leave the agent in a heartbeat. A compromised sensor can misstate them. Heartbeats never open cases or consume event retention.
 
 ## CHINNU coordination
 

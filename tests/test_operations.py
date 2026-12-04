@@ -199,6 +199,49 @@ class Operations(unittest.TestCase):
         self.post("/api/clients/" + agent["id"] + "/revoke")
         self.assertEqual(self.send(agent).status_code, 401)
 
+    def test_sensor_health_transitions_do_not_create_incidents(self):
+        agent = self.client_key("ingest")
+        route = "/api/sensors/heartbeat"
+        headers = {"Authorization": "Bearer " + agent["token"]}
+        sample = dict(cadence=60, pending=0, scan_ok=True, delivery_ok=True)
+
+        def sensor():
+            return self.c.get("/api/overview").json["clients"][0]
+
+        self.assertEqual(sensor()["health"], "unreported")
+        stamp = now()
+        with patch("app.now", return_value=stamp):
+            self.assertEqual(self.c.post(route, json=sample, headers=headers).status_code, 204)
+        self.assertEqual(sensor()["health"], "reporting")
+        with patch("app.now", return_value=stamp + 180):
+            self.assertEqual(sensor()["health"], "reporting")
+        with patch("app.now", return_value=stamp + 181):
+            self.assertEqual(sensor()["health"], "overdue")
+        self.assertEqual(self.c.post(route, json={**sample, "scan_ok": False, "pending": 8},
+                                     headers=headers).status_code, 204)
+        self.assertEqual((sensor()["health"], sensor()["pending"]), ("degraded", 8))
+        self.assertEqual(self.c.get("/api/overview").json["counts"]["events"], 0)
+        self.post("/api/clients/" + agent["id"] + "/revoke")
+        self.assertEqual(sensor()["health"], "revoked")
+        self.assertEqual(self.c.post(route, json=sample, headers=headers).status_code, 401)
+
+    def test_heartbeat_validation_scope_and_independent_budget(self):
+        agent, feed = self.client_key("ingest"), self.client_key("feed")
+        route = "/api/sensors/heartbeat"
+        headers = {"Authorization": "Bearer " + agent["token"]}
+        sample = dict(cadence=60, pending=0, scan_ok=True, delivery_ok=True)
+        self.assertEqual(self.c.post(route, json=sample).status_code, 401)
+        self.assertEqual(self.c.post(route, json=sample, headers={
+            "Authorization": "Bearer " + feed["token"]}).status_code, 403)
+        for invalid in ({"cadence": 1}, {"cadence": 86401}, {"pending": True}, {"pending": 10001},
+                        {"pending": -1}, {"scan_ok": 1}, {"delivery_ok": None}):
+            self.assertEqual(self.c.post(route, json={**sample, **invalid}, headers=headers).status_code, 400)
+        with patch("store.now", return_value=now()):
+            for _ in range(4):
+                self.assertEqual(self.c.post(route, json=sample, headers=headers).status_code, 204)
+            self.assertEqual(self.c.post(route, json=sample, headers=headers).status_code, 429)
+            self.assertEqual(self.send(agent).status_code, 201)
+
     def test_parallel_duplicate(self):
         agent = self.client_key("ingest")
 

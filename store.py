@@ -64,6 +64,10 @@ def init():
         CREATE TABLE IF NOT EXISTS users(name TEXT PRIMARY KEY,password TEXT NOT NULL,role TEXT NOT NULL,otp TEXT,last_step INTEGER DEFAULT -1);
         CREATE TABLE IF NOT EXISTS sessions(token TEXT PRIMARY KEY,user TEXT REFERENCES users(name),expires INTEGER NOT NULL);
         CREATE TABLE IF NOT EXISTS clients(id TEXT PRIMARY KEY,name TEXT,scope TEXT,token TEXT UNIQUE,enabled INTEGER DEFAULT 1,last_seen INTEGER);
+        CREATE TABLE IF NOT EXISTS heartbeats(
+            client TEXT PRIMARY KEY REFERENCES clients(id), received INTEGER NOT NULL,
+            cadence INTEGER NOT NULL, scan_ok INTEGER NOT NULL, delivery_ok INTEGER NOT NULL,
+            pending INTEGER NOT NULL);
         CREATE TABLE IF NOT EXISTS receipts(client TEXT,nonce TEXT,stamp INTEGER,PRIMARY KEY(client,nonce));
         CREATE INDEX IF NOT EXISTS receipts_time ON receipts(stamp);
         CREATE TABLE IF NOT EXISTS rules(id TEXT PRIMARY KEY,title TEXT,kind TEXT UNIQUE,severity TEXT,threshold INTEGER,enabled INTEGER DEFAULT 1);
