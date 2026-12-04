@@ -8,16 +8,11 @@ import os
 import re
 import secrets
 from pathlib import Path
-from settings import load_env
+from settings import ROLES, load_env
 
 
 def main():
     os.umask(0o077)
-    load_env()
-    from identity import ROLES, otp_step
-    from setup_local import password_hash
-    from store import db, init, seal, canonical
-    from recovery import backup, restore, verify
     p = argparse.ArgumentParser(description=__doc__)
     sub = p.add_subparsers(dest="cmd", required=True)
     account = sub.add_parser("add-user")
@@ -28,21 +23,39 @@ def main():
     for cmd in ("backup", "verify-backup", "restore"):
         parser = sub.add_parser(cmd)
         parser.add_argument("folder", type=Path)
-        if cmd == "restore": parser.add_argument("destination", type=Path)
+        if cmd == "backup":
+            parser.add_argument("--recipient", help="Public age X25519 recipient for an encrypted bundle.")
+        if cmd == "restore":
+            parser.add_argument("destination", type=Path)
+            parser.add_argument("--identity", type=Path, help="File containing the private recovery identity.")
+    sub.add_parser("backup-keygen", help="Create an offline recovery identity and print its public recipient.").add_argument("file", type=Path)
     sub.add_parser("verify-evidence").add_argument("file", type=Path)
     a = p.parse_args()
+    if a.cmd == "backup-keygen":
+        from recovery import generate_identity
+        print(generate_identity(a.file))
+        return
+    load_env()
+    from identity import otp_step
+    from setup_local import password_hash
+    from store import db, init, seal, canonical
+    from recovery import backup, restore, verify
     if a.cmd == "verify-evidence":
         data = json.loads(a.file.read_bytes())
         if not hmac.compare_digest(seal(canonical(data["payload"])), data["signature"]):
             raise SystemExit("Evidence signature mismatch")
     elif a.cmd == "verify-backup":
-        verify(a.folder)
+        manifest = verify(a.folder)
+        if manifest["format"] == 2:
+            print("Encrypted payload and signed digest verified. Stage a restore to check database recovery.")
     elif a.cmd == "restore":
-        restore(a.folder, a.destination)
+        restore(a.folder, a.destination, a.identity)
     elif a.cmd == "backup":
         from store import DB
         if not Path(DB).is_file(): raise SystemExit("Database missing. Start the console once.")
-        backup(a.folder)
+        recipient = a.recipient if a.recipient is not None else os.getenv("FH_BACKUP_RECIPIENT")
+        backup(a.folder, recipient)
+        print("Created encrypted bundle." if recipient is not None else "Created signed plaintext bundle.")
     else:
         init()
         if not re.fullmatch(r"[a-zA-Z0-9_.-]{1,64}", a.name): p.error("Invalid username.")

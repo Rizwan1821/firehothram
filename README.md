@@ -64,12 +64,14 @@ Use the virtual environment's Python wherever a command says `python`.
 ```sh
 python manage.py add-user triage analyst
 python manage.py enroll-mfa triage
-python manage.py backup backups/shift-01
+python manage.py backup backups/shift-01 --recipient YOUR_PUBLIC_AGE_RECIPIENT
 python manage.py verify-backup backups/shift-01
-python manage.py restore backups/shift-01 recovered.sqlite3
+python manage.py restore backups/shift-01 recovered.sqlite3 --identity /private/recovery.agekey
 ```
 
-Create the parent `backups` directory first. The backup child and the restored filename must be unused. Preserve the signing secret separately. Restore clears browser sessions and revokes machine clients. Reconcile account credentials and factor enrollment with changes made after the backup.
+On a trusted recovery machine run `python manage.py backup-keygen /private/recovery.agekey` once in the installed project. Use a private directory with owner-only permissions. The command writes the private identity there and prints only the public recipient. Transfer that recipient to the console. Keep a protected copy of the identity and the original signing secret separately from the bundle. Loss of either prevents the supported recovery procedure.
+
+Create the parent `backups` directory first. The backup child and the restored filename must be unused. Configure `FH_BACKUP_RECIPIENT` in the service environment or pass the public recipient explicitly. Without either setting, the older `backup` command still produces a **plaintext** signed bundle. Verification checks the signature and ciphertext digest. A staged restore also decrypts and checks the database, clears browser sessions and revokes machine clients. Reconcile account credentials and factor enrollment with changes made after the backup.
 
 For agents, issue an **ingest** token in SPARK. Set the private environment variable `FH_AGENT_TOKEN` on the authorized host. Point the command at a dedicated, non-recursive watch directory with a state file outside it.
 

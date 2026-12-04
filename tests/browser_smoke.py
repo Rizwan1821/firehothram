@@ -215,16 +215,19 @@ def main():
             nav("phoenix")
             expect(page.get_by_text("Stage a recovery", exact=True)).to_be_visible()
             # The CLI uses the same credentials and live database as this browser fixture.
-            for cmd in (["backup", str(tmp / "bundle")], ["verify-backup",
+            key = str(tmp / "offline.agekey")
+            recipient = subprocess.check_output([sys.executable, "manage.py", "backup-keygen", key],
+                                                cwd=ROOT, text=True).strip()
+            for cmd in (["backup", str(tmp / "bundle"), "--recipient", recipient], ["verify-backup",
                                                           str(tmp / "bundle")],
                         ["restore", str(tmp / "bundle"),
-                         str(tmp / "recovered.sqlite3")]):
+                         str(tmp / "recovered.sqlite3"), "--identity", key]):
                 subprocess.run([sys.executable, "manage.py", *cmd],
                                cwd=ROOT,
                                env=env,
                                check=True,
                                capture_output=True)
-            checks.append("PHOENIX live backup, manifest verification and staged restore CLI")
+            checks.append("PHOENIX encrypted live backup, signed verification and offline-key restore CLI")
             nav("agni")
             page.get_by_label("Appearance").select_option("dark")
             page.screenshot(path=args.output / "command-dark.png")

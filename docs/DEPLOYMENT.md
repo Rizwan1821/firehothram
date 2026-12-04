@@ -18,7 +18,7 @@ docker compose ps
 
 On PowerShell use `New-Item -ItemType Directory deploy-secrets` and `Copy-Item .env deploy-secrets/console.env` after restricting the directory. Both published ports bind to host loopback. Visit port 8000 for the console. Place decoys on the separate origin at port 8081. Health indicates that the sign-in page responds. Test a real decoy and review its event to establish end-to-end collection. Stop with `docker compose down`. The named state volume persists. A volume-removal command erases that state.
 
-Run PHOENIX inside the console so it uses the correct database path and signing secret. For a new backup name use the following commands, then protect the exported folder.
+Run PHOENIX inside the console so it uses the correct database path and signing secret. Set `FH_BACKUP_RECIPIENT` in the mounted console environment file to the public recipient from the README's offline key-generation step. Check that the backup command reports an encrypted bundle before exporting it.
 
 ```sh
 docker compose exec console python manage.py backup /var/lib/firehothram/shift-01
@@ -60,4 +60,6 @@ Visit a created trap at https://YOUR-DECOY-DOMAIN/trap/ID. Confirm the neutral 4
 
 ## Recovery and rollback
 
-Copy signed backup bundles off the host and protect the original signing secret separately. Restore into a new filename. Before switching, stop writers, retain the old database and its sidecars together, and change FH_DB to the staged path. Confirm case/event counts, sign-in and a snapshot verification. Reissue required machine tokens and review accounts restored from an older point in time. For code rollback, use the pre-upgrade data copy with its matching version. Keep recovery-point and recovery-time objectives appropriate to your own measured storage and traffic.
+Copy the encrypted bundle off the host. On the recovery host install the same release, load the original signing secret and provide the offline identity file to `manage.py restore`. Allow disk space for a private copy of the ciphertext and the recovered database on that host. The command verifies the private copy, decrypts it, checks SQLite integrity and foreign keys, and publishes to an unused filename. Rotate backup recipients by issuing a new public recipient for future bundles. Retain each old identity until its backups expire.
+
+Before switching, stop writers, retain the old database and its sidecars together, and change FH_DB to the staged path. Confirm case/event counts, sign-in and a snapshot verification. Reissue required machine tokens and review accounts restored from an older point in time. For code rollback, use the pre-upgrade data copy with its matching version. Keep recovery-point and recovery-time objectives appropriate to your own measured storage and traffic.

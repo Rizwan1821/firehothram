@@ -8,9 +8,8 @@ import time
 from functools import wraps
 
 from flask import abort, g, request, session
+from settings import ROLES
 from store import db, digest, now
-
-ROLES = {"viewer": 0, "analyst": 1, "admin": 2}
 
 
 def identity():

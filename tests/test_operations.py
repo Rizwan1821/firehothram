@@ -15,7 +15,7 @@ from app import app
 from agent.monitor import endpoint, open_state, scan
 from decoy import application
 from identity import otp_code
-from recovery import backup, restore, verify
+from recovery import backup, generate_identity, restore, verify
 from store import canonical, db, event_digest, init, now, record, seal
 import store
 
@@ -294,6 +294,58 @@ class Operations(unittest.TestCase):
         with self.assertRaises(ValueError):
             restore(b, self.root / "bad.sqlite3")
         self.assertFalse((self.root / "bad.sqlite3").exists())
+
+    def test_encrypted_recovery_restarts_with_signed_evidence_and_revoked_credentials(self):
+        key = self.root / "offline.agekey"
+        recipient = generate_identity(key)
+        with self.assertRaises(FileExistsError):
+            generate_identity(key)
+        self.decoy()
+        case = self.case()
+        evidence_id = self.post(f"/api/cases/{case['id']}/evidence").json["id"]
+        machine = self.client_key("ingest")
+        bundle = self.root / "archive"
+        backup(bundle, recipient)
+        self.assertEqual({p.name for p in bundle.iterdir()}, {"database.sqlite3.age", "manifest.json"})
+        self.assertEqual(verify(bundle)["format"], 2)
+        self.assertTrue((bundle / "database.sqlite3.age").read_bytes().startswith(b"age-encryption.org/v1"))
+        dest = self.root / "recovered.sqlite3"
+        restore(bundle, dest, key)
+        if os.name == "posix":
+            self.assertEqual(dest.stat().st_mode & 0o777, 0o600)
+            self.assertEqual(key.stat().st_mode & 0o777, 0o600)
+        with patch.object(store, "DB", str(dest)):
+            init()
+            self.assertEqual(self.c.get("/api/overview").status_code, 401)
+            self.assertEqual(self.send(machine).status_code, 401)
+            self.assertEqual(self.signin().status_code, 200)
+            self.assertEqual(self.case()["id"], case["id"])
+            self.assertEqual(self.c.get(f"/api/evidence/{evidence_id}").json["payload"]["case"]["id"], case["id"])
+        with self.assertRaises(FileExistsError):
+            restore(bundle, dest, key)
+
+    def test_encrypted_restore_rejects_wrong_keys_and_corruption_before_publication(self):
+        key, other = self.root / "key", self.root / "other"
+        bundle, dest = self.root / "bundle", self.root / "restore"
+        generate_identity(other)
+        with self.assertRaises(ValueError):
+            backup(bundle, "")
+        self.assertFalse(bundle.exists())
+        backup(bundle, generate_identity(key))
+        for identity in (None, other):
+            with self.assertRaises(ValueError):
+                restore(bundle, dest, identity)
+            self.assertFalse(dest.exists())
+        other.write_text("invalid-private-material")
+        with self.assertRaisesRegex(ValueError, "Expected one native") as err:
+            restore(bundle, dest, other)
+        self.assertNotIn("invalid-private-material", str(err.exception))
+        payload = bundle / "database.sqlite3.age"
+        payload.write_bytes(payload.read_bytes()[:-1])
+        with self.assertRaisesRegex(ValueError, "digest mismatch"):
+            restore(bundle, dest, key)
+        self.assertFalse(dest.exists())
+        self.assertFalse(any(p.name.startswith("tmp") for p in self.root.iterdir()))
 
     def test_legacy_migration_preserves_ids_and_digests(self):
         with patch.object(store, "DB", str(self.root / "legacy.sqlite3")):

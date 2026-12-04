@@ -259,8 +259,8 @@ function vault(){
     panel('Operational report',download('Download retained events and case summaries','/api/report','firehothram-report.json'))];
 }
 function recovery(){
-  return [panel('Back up the live database',el('p','Run on the service host using its configuration. Choose a new directory and copy the completed bundle to protected storage.'),el('pre','python manage.py backup backups/shift-01\npython manage.py verify-backup backups/shift-01')),
-    panel('Stage a recovery',el('p','Restore into an unused file on the same filesystem as its temporary staging directory. Recovered sessions are cleared and machine clients are revoked.'),el('pre','python manage.py restore backups/shift-01 recovered.sqlite3')),
+  return [panel('Back up the live database',el('p','Use the offline recovery key’s public recipient. Choose a new directory for the encrypted bundle.'),el('pre','python manage.py backup backups/shift-01 --recipient YOUR_PUBLIC_AGE_RECIPIENT\npython manage.py verify-backup backups/shift-01')),
+    panel('Stage a recovery',el('p','Restore into an unused file on the same filesystem as its temporary staging directory. Recovered sessions are cleared and machine clients are revoked.'),el('pre','python manage.py restore backups/shift-01 recovered.sqlite3 --identity /private/recovery.agekey')),
     panel('Cut over',el('p','Stop the service, retain the previous database and sidecars, then point FH_DB to the staged file. Verify sign-in, case counts and an evidence export before reconnecting sensors.'))];
 }
 const views={agni:command,chinnu:intelligence,spark:stream,ember:decoys,flare:rules,firebreak:incident,ash:vault,phoenix:recovery};
