@@ -268,11 +268,28 @@ def main():
             page.screenshot(path=args.output / "chinnu-response.png", full_page=True)
             assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
             checks.append("CHINNU mobile queue, related-case navigation, cancellation, approval and signed evidence")
+            log_sensor = api("/api/clients", {"name": "Synthetic authentication export", "scope": "ingest"})
+            timestamp = int(time.time())
+            records = [dict(record_id=f"synthetic-{i}", observed_at=timestamp - delay,
+                            event_type="authentication.failure") for i, delay in enumerate((4, 3, 2, 3600))]
+            export = tmp / "auth.jsonl"
+            export.write_text("\n".join(json.dumps(r) for r in [*records, records[0]]), encoding="utf-8")
+            result = subprocess.check_output([sys.executable, "-m", "agent.authlog", "structured", str(export),
+                                              "--url", base], cwd=ROOT, text=True,
+                                             env={**env, "FH_AGENT_TOKEN": log_sensor["token"]})
+            assert json.loads(result) == dict(accepted=4, duplicates=1, skipped=0)
+            page.locator("#refresh").click()
+            auth_case = next(k for k in api("/api/chinnu")["cases"] if k["rule"] == "host_auth")
+            page.get_by_role("button", name=f"Assess #{auth_case['id']}", exact=True).click()
+            expect(page.get_by_text("T1110", exact=False)).to_be_visible()
+            signal_count = api("/api/overview")["counts"]["events"]
+            assert signal_count == 9 and auth_case["hits"] == 3
+            checks.append("Structured CLI import, duplicate acknowledgement, historical separation and ATT&CK reference")
             page.get_by_role("button", name="Sign out").click()
             expect(page.get_by_role("heading", name="Sign in")).to_be_visible()
             assert not errors, errors
             checks.append("Browser logout and clean page-error log")
-            print(json.dumps({"browser": browser.version, "signals": 5, "checks": checks}, indent=2))
+            print(json.dumps({"browser": browser.version, "signals": signal_count, "checks": checks}, indent=2))
             browser.close()
 
 

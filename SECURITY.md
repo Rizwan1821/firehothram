@@ -14,6 +14,8 @@ The event digest covers timestamp, kind, target and severity. The case snapshot 
 
 The top-level sensor reads metadata and sends basenames. It skips nested directories and symbolic links. A filename can still reveal sensitive information. The sensor does not read file contents or detect reads. It can miss changes between polls and cannot establish who changed a file. Keep each state file and credential bound to one watch root and one operator-approved service.
 
+The host-log importer discards raw messages, usernames and addresses before transmission. The authenticated API associates each reported failure with the credential's sensor ID and a bounded adapter label. The host-auth event digest also covers this association and the reported observation time. This detects accidental changes. An operator with database write access can recompute unkeyed event digests. A signed snapshot protects the exported record starting at capture.
+
 ## Operational limits
 
 The live event ring holds 10,000 rows. The console lists the newest 200, and activity bins use that sample. Cases, evidence and journals persist independently. Monitor disk space, back up and apply an organizational retention procedure. Rate limits protect selected records and password attempts. They do not provide network denial-of-service protection. A machine token holder can submit false telemetry within its scope. A publicly exposed decoy process uses a fixed private collector route; if collection fails, the visitor still receives a 404 and that signal may be lost. The deployment is single-host and lacks a distributed queue, independent timestamp authority or high-availability failover.

@@ -21,6 +21,7 @@ flowchart TD
 | POST /api/traps, /api/traps/{id}/disable | Admin and CSRF | Create or retire a decoy. |
 | POST /api/clients, /api/clients/{id}/revoke | Admin and CSRF | Issue a secret once, or revoke it. |
 | POST /api/ingest | Bearer ingest | Accept event_id, kind and name. Return 201 or duplicate acknowledgment. |
+| POST /api/ingest/auth | Bearer ingest | Accept a 64-character lowercase hex event_id, allowed source and integer observed_at. File and authentication receipts share the per-sensor event budget. |
 | POST /api/sensors/heartbeat | Bearer ingest | Accept integer cadence (60–86400 seconds), pending (0–10000), boolean scan_ok and delivery_ok. Return 204. Allow four reports per minute per sensor, independently of event delivery. |
 | GET /api/feed?after=N | Bearer feed | Ascending pages up to 100 with next and oldest. |
 | POST /api/events/{id}/review | Analyst and CSRF | Mark an event reviewed independently of case state. |

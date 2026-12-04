@@ -124,6 +124,7 @@ const responseLabels = {
 const investigationSteps = {
   decoy: 'Check the EMBER placement and whether a link preview or a planned test explains these visits.',
   auth: 'Compare the failed sign-in times with authorized operator activity and shared access paths.',
+  host_auth: 'Compare observation times with the original host log. Check for service-account retries or scheduled maintenance before escalating.',
   new: 'Check whether this file was expected at enrollment or created during authorized maintenance.',
   file: 'Compare the change with the approved maintenance window and other receipts for the same file.',
   missing: 'Confirm whether the file owner expected its removal. Check preceding creation and change receipts.'
@@ -142,6 +143,7 @@ function intelligenceBrief(c) {
     btn('Open case in FIREBREAK', () => openCase(c.id), 'linkbtn'));
   summary.firstChild.id = 'investigation-title';
   summary.firstChild.tabIndex = -1;
+  if(c.attack_reference)summary.append(el('p','ATT&CK investigation reference · '+c.attack_reference,'meta'));
   if (c.related.length) {
     const links = el('div', undefined, 'actions');
     for (const id of c.related) links.append(btn('Inspect related #' + id, () => investigateIntelligence(id), 'linkbtn'));
@@ -189,7 +191,7 @@ function intelligence() {
 function eventTable(events, editable){
   if(!events.length)return empty('No matching events.');
   return table(['Received','Signal','Target','Severity','Review'],events.map(e=>[
-    fmt(e.stamp),e.kind,e.target,tag(e.severity),e.reviewed?'Reviewed':editable && analyst()?
+    fmt(e.stamp),e.kind,e.detail?group(el('strong',e.target),el('div',e.detail,'meta')):e.target,tag(e.severity),e.reviewed?'Reviewed':editable && analyst()?
       btn('Review',async()=>{await api('/api/events/'+e.id+'/review',{});await refresh();},'linkbtn'):'Pending']));
 }
 function stream(){
@@ -243,7 +245,7 @@ function incident(){
     detail.append(form([s,input('Decision note','note','text',500)],'Save decision',async data=>{await api('/api/cases/'+c.id,{...data,version:c.version});await refresh();}));
     detail.append(btn('Capture evidence',async()=>{const e=await api('/api/cases/'+c.id+'/evidence',{});await refresh();notice('Captured evidence #'+e.id+'.');},'linkbtn'));
   }
-  if(admin() && c.rule!=='auth' && c.status!=='closed'){
+  if(admin() && ['decoy','new','file','missing'].includes(c.rule) && c.status!=='closed'){
     detail.append(form([input('Containment reason','note','text',500)],c.rule==='decoy'?'Disable linked decoy':'Revoke linked sensor',async data=>{
       if(!confirm('Apply this containment action to the linked resource?'))return;
       await api('/api/cases/'+c.id+'/contain',{...data,version:c.version});await refresh();

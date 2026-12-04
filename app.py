@@ -5,6 +5,7 @@ import json
 import os
 import re
 import secrets
+from datetime import datetime, timezone
 
 from flask import Flask, abort, g, jsonify, render_template, request, session
 from werkzeug.exceptions import HTTPException
@@ -195,7 +196,7 @@ def report():
             cases=rows(c, "SELECT * FROM cases ORDER BY id"),
             generated_at=now(),
             note=
-            "Event digests cover timestamp, kind, target and severity. Case snapshots have separate HMACs."
+            "Event digests cover receipt time, kind, target and severity. Host-auth digests also cover sensor asset and observation detail. Case snapshots have separate HMACs."
         )
 
 
@@ -409,6 +410,35 @@ def heartbeat():
     return "", 204
 
 
+def accept_receipt(c, cid, nonce):
+    if not budget(c, "ingest:" + cid, 60, 120):
+        return jsonify(error="Rate limited"), 429, {"Retry-After": str(60 - now() % 60)}
+    c.execute("DELETE FROM receipts WHERE stamp<?", (now() - 86400,))
+    if not c.execute("INSERT OR IGNORE INTO receipts VALUES(?,?,?)", (cid, nonce, now())).rowcount:
+        return jsonify(duplicate=True)
+    return None
+
+
+@app.post("/api/ingest/auth")
+def ingest_auth():
+    with db(write=True) as c:
+        cid = machine(c, "ingest")
+        data = body()
+        source, observed, nonce = data.get("source"), data.get("observed_at"), data.get("event_id")
+        stamp = now()
+        if (source not in ("windows-security", "linux-sshd", "structured")
+                or type(observed) is not int or not 0 <= observed <= stamp + 60
+                or not isinstance(nonce, str) or not re.fullmatch(r"[a-f0-9]{64}", nonce)):
+            abort(400, "Invalid source, observation time or event ID.")
+        reply = accept_receipt(c, cid, "auth/" + nonce)
+        if reply is not None:
+            return reply
+        kind = "host_auth_failure" if stamp - observed <= 300 else "historical_auth_failure"
+        detail = "Observed " + datetime.fromtimestamp(observed, timezone.utc).isoformat()
+        eid = record(c, kind, source, "medium", cid + "/" + source, detail)
+    return jsonify(id=eid), 201
+
+
 @app.post("/api/ingest")
 def ingest():
     with db(write=True) as c:
@@ -421,10 +451,9 @@ def ingest():
                         "file_removed") or not re.fullmatch(r"[A-Za-z0-9_-]{12,64}", nonce):
             abort(400, "Invalid sensor event.")
         if any(ch in target for ch in "/\\") or target in (".", ".."): abort(400, "Use a basename.")
-        if not budget(c, "ingest:" + cid, 60, 120): return jsonify(error="Rate limited"), 429
-        c.execute("DELETE FROM receipts WHERE stamp<?", (now() - 86400, ))
-        if not c.execute("INSERT OR IGNORE INTO receipts VALUES(?,?,?)", (cid, nonce, now())).rowcount:
-            return jsonify(duplicate=True)
+        reply = accept_receipt(c, cid, nonce)
+        if reply is not None:
+            return reply
         level = {"file_created": "low", "file_changed": "medium", "file_removed": "high"}[kind]
         eid = record(c, kind, target, level, cid + "/" + target)
     return jsonify(id=eid), 201

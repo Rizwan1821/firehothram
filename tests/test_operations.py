@@ -199,6 +199,35 @@ class Operations(unittest.TestCase):
         self.post("/api/clients/" + agent["id"] + "/revoke")
         self.assertEqual(self.send(agent).status_code, 401)
 
+    def test_host_auth_receipts_isolate_sensors_history_and_scopes(self):
+        sensor, other, feed = (self.client_key(scope) for scope in ("ingest", "ingest", "feed"))
+        t = now()
+        def submit(client, number, observed, source="structured"):
+            return self.c.post("/api/ingest/auth", headers={"Authorization": "Bearer " + client["token"]},
+                               json=dict(source=source, observed_at=observed, event_id=f"{number:064x}"))
+        self.assertEqual(submit(feed, 1, t).status_code, 403)
+        self.assertEqual(submit(sensor, 2, t + 100).status_code, 400)
+        self.assertEqual(submit(sensor, 3, t, source="other").status_code, 400)
+        self.assertEqual(submit(sensor, 2, t - 3600).status_code, 201)
+        self.assertEqual(submit(sensor, 2, t - 3600).json, {"duplicate": True})
+        for owner, number in ((sensor, 4), (other, 4), (sensor, 5)):
+            self.assertEqual(submit(owner, number, t).status_code, 201)
+        self.assertEqual(self.c.get("/api/chinnu").json["cases"], [])
+        self.assertEqual(submit(sensor, 6, t).status_code, 201)
+        case = self.c.get("/api/chinnu").json["cases"][0]
+        self.assertEqual((case["rule"], case["hits"], case["target"]),
+                         ("host_auth", 3, sensor["id"] + "/structured"))
+        self.assertIn("T1110", case["attack_reference"])
+        event = self.c.get(f"/api/cases/{case['id']}").json["events"][0]
+        self.assertTrue(event["integrity_ok"])
+        with db(write=True) as c:
+            c.execute("UPDATE context SET detail='changed observation' WHERE event=?", (event["id"],))
+        self.assertEqual(self.post(f"/api/cases/{case['id']}/evidence").status_code, 409)
+        self.assertEqual(self.post(f"/api/cases/{case['id']}/contain",
+                                   dict(version=case["version"], note="Review")).status_code, 409)
+        self.post("/api/clients/" + sensor["id"] + "/revoke")
+        self.assertEqual(submit(sensor, 7, t).status_code, 401)
+
     def test_sensor_health_transitions_do_not_create_incidents(self):
         agent = self.client_key("ingest")
         route = "/api/sensors/heartbeat"

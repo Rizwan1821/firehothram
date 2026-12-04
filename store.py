@@ -12,6 +12,7 @@ LIMIT = 10000
 RULES = (
     ("decoy", "Decoy opened", "decoy_access", "high", 1),
     ("auth", "Repeated sign-in failure", "login_failure", "medium", 3),
+    ("host_auth", "Host authentication failures", "host_auth_failure", "medium", 3),
     ("file", "Watched file changed", "file_changed", "medium", 1),
     ("missing", "Watched file removed", "file_removed", "high", 1),
     ("new", "File appeared", "file_created", "low", 1),
@@ -102,7 +103,9 @@ def journal(c, case, actor, action, note=""):
               (case, now(), actor, action, note))
 
 
-def event_digest(stamp, kind, target, severity):
+def event_digest(stamp, kind, target, severity, asset=None, detail=None):
+    if kind in ("host_auth_failure", "historical_auth_failure"):
+        return hashlib.sha256(canonical(["host-auth/v1", stamp, kind, target, severity, asset, detail])).hexdigest()
     return hashlib.sha256(canonical([stamp, kind, target, severity])).hexdigest()
 
 
@@ -111,7 +114,7 @@ def record(c, kind, target, severity, asset=None, detail=""):
     asset = asset or target
     eid = c.execute(
         "INSERT INTO events(stamp,kind,target,severity,digest) VALUES(?,?,?,?,?)",
-        (stamp, kind, target, severity, event_digest(stamp, kind, target, severity))).lastrowid
+        (stamp, kind, target, severity, event_digest(stamp, kind, target, severity, asset, detail))).lastrowid
     c.execute("INSERT INTO context(event,asset,detail) VALUES(?,?,?)", (eid, asset, detail))
     rule = c.execute("SELECT * FROM rules WHERE kind=? AND enabled=1", (kind, )).fetchone()
     if rule:
@@ -151,7 +154,7 @@ def event_rows(c, clause="", args=()):
         c, """SELECT e.*,x.asset,x.detail,x.case_id FROM events e
                   LEFT JOIN context x ON x.event=e.id """ + clause, args)
     for r in result:
-        expected = event_digest(r["stamp"], r["kind"], r["target"], r["severity"])
+        expected = event_digest(r["stamp"], r["kind"], r["target"], r["severity"], r["asset"], r["detail"])
         r["integrity_ok"] = hmac.compare_digest(r["digest"] or "", expected)
     return result
 
@@ -215,5 +218,7 @@ def intelligence_queue(c):
         priority = "Urgent" if score >= 75 else "Elevated" if score >= 50 else "Routine"
         case.update(score=score, priority=priority, reasons=reasons, related=related,
                     recommendation=recommended_action(case))
+        if case["rule"] in ("auth", "host_auth"):
+            case["attack_reference"] = "T1110 · Brute Force"
     cases.sort(key=lambda case: (case["score"], case["last_seen"], case["id"]), reverse=True)
     return dict(as_of=timestamp, cases=cases, limit=CHINNU_LIMIT, truncated=len(candidates) > len(cases))

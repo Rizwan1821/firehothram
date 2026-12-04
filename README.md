@@ -10,7 +10,7 @@
 | AGNI | Read system totals, inspect the latest signals and switch appearance. |
 | SPARK | Review events, register sensors and issue dedicated event-feed credentials. |
 | EMBER | Place opaque decoy links inside approved resources and retire them. |
-| FLARE | Tune five event rules. Group matching signals into cases per asset. |
+| FLARE | Tune six event rules, including repeated authentication failures on an enrolled host. |
 | FIREBREAK | Record investigation decisions, disable the linked decoy or revoke the linked sensor. |
 | ASH | Capture a case, verify and export its signed snapshot, or download the operational JSON report. |
 | PHOENIX | Back up a running database, verify the bundle and restore to a new file. |
@@ -81,6 +81,8 @@ python agent/monitor.py ./watch --state ./sensor-state.sqlite3 --url http://127.
 
 SPARK shows each sensor's last heartbeat, local queue depth and whether its latest scan and delivery succeeded. A quiet, regularly reporting sensor stays visible. After three missed intervals its status becomes overdue. Older agents remain compatible and show **unreported** until upgraded.
 
+Import Windows Security, Linux OpenSSH journal or structured JSON Lines exports with a separate ingest client per host. Authentication failures retain their reported observation time. Delayed exports stay available for investigation without opening fresh incidents. [Host log formats and commands](docs/AUTH_LOGS.md)
+
 For integrations, issue a **feed** token and poll `GET /api/feed?after=0` with `Authorization: Bearer TOKEN`. Persist the returned `next` cursor after local processing. Use an SSH tunnel or authenticated HTTPS transport for remote work. The console never needs a destination URL or external service credentials to deliver this feed.
 
 ## Deployment and tests
@@ -99,3 +101,4 @@ The optional live exercise runs a throwaway console, listener and sensor. Instal
 - [Engineering field guide, PDF](docs/FireHothram-Field-Guide.pdf)
 - [Editable field guide, DOCX](docs/FireHothram-Field-Guide.docx)
 - [Verification report](docs/VERIFICATION.md) and [printable PDF](docs/FireHothram-Verification.pdf)
+- [Source walkthrough and maintenance exercises](LEARNING.md)
