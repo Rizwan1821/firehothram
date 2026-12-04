@@ -15,7 +15,9 @@ jobs:
         with:
           python-version: '3.12'
       - run: python -m pip install -r requirements.txt
-      - run: python -m unittest discover -s tests -v
+      - run: python -m pip install coverage==7.18.0
+      - run: python -m coverage run --branch -m unittest discover -s tests -v
+      - run: python -m coverage report --include="app.py,store.py,identity.py,recovery.py,agent/monitor.py,agent/authlog.py" --fail-under=80
       - run: node --check static/app.js
       - name: Boot native Windows launcher
         if: runner.os == 'Windows'
@@ -53,3 +55,27 @@ jobs:
           docker compose up -d --build --wait --wait-timeout 100
           curl -fsS http://127.0.0.1:8000/ | grep -q 'FireHothram'
           test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8081/api/overview)" = 404
+  security:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install pip-audit==2.10.1 bandit==1.9.4
+      - run: pip-audit -r requirements.txt --disable-pip --no-deps
+      - name: Check high-severity Python findings
+        run: bandit -lll -r app.py store.py identity.py agent recovery.py manage.py decoy.py settings.py setup_local.py run_local.py
+      - name: Scan Git history for secrets
+        shell: bash
+        working-directory: ${{ runner.temp }}
+        run: |
+          set -euo pipefail
+          curl --fail --silent --show-error --location --retry 2 -o gitleaks.tar.gz https://github.com/gitleaks/gitleaks/releases/download/v8.24.3/gitleaks_8.24.3_linux_x64.tar.gz
+          echo '9991e0b2903da4c8f6122b5c3186448b927a5da4deef1fe45271c3793f4ee29c  gitleaks.tar.gz' | sha256sum --check
+          tar -xzf gitleaks.tar.gz gitleaks
+          ./gitleaks git --redact --no-banner "$GITHUB_WORKSPACE"

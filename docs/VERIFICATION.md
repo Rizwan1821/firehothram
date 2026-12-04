@@ -1,4 +1,14 @@
-# Release verification, 2 December 2026
+# Verification record
+
+## Sensor, host-log and recovery milestone, 4 December 2026
+
+Tests ran on synthetic data with Python 3.12.16 and SQLite 3.53.1. At application commit [de667bc](https://github.com/Rizwan1821/firehothram/commit/de667bc176ad4c173d7f1077e41dc1fd4a012560), 38 unittests passed. The combined statement and branch coverage for the API, identity, store, recovery and two agent modules was 90.0%. The headless Chromium 158 exercise completed 13 workflow groups, including sensor health, offline-key restore and host authentication import. The test created nine fixture signals. Use the commands in the root README and the benchmark command in [Host logs](AUTH_LOGS.md) to repeat them.
+
+The serial 1,200-record benchmark used twelve disposable ingest credentials. It recorded 1,080 recent failures and 120 historical observations in 1.331 s (901.6 records/s, median 1.054 ms, p95 1.362 ms). This measures the in-process Flask client and per-event SQLite commits on one Linux host. No network, TLS or concurrent production traffic was measured.
+
+The Linux runtime dependency pins returned no known advisories in pip-audit. Gitleaks found zero history matches. Bandit reported four medium findings and zero high findings. Two medium flags identify the explicit container wildcard bind in the console and decoy launchers. Compose publishes both to loopback. Two flag SQL fragments selected by internal callers in `store.py`; user values use bound parameters. Recheck these assumptions when adding routes or deployment modes.
+
+## Earlier release verification, 2 December 2026
 
 Application and corrected regression fixtures: [dbbd9389](https://github.com/Rizwan1821/firehothram/commit/dbbd9389b9f0ce77153ecbde15b59ecd1705b3af). Upstream baseline: d4d4f27eb3aabda10ae9253a12966b17335b49ce. The following checks used temporary synthetic test data. No third-party target was scanned.
 
