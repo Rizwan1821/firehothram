@@ -2,6 +2,8 @@ import base64
 import concurrent.futures
 import os
 import sqlite3
+import subprocess
+import sys
 import tempfile
 import unittest
 from contextlib import closing
@@ -63,6 +65,27 @@ class Operations(unittest.TestCase):
         return self.c.post("/api/ingest",
                            headers={"Authorization": "Bearer " + key["token"]},
                            json=dict(event_id=nonce, kind=kind, name=name))
+
+    def test_backup_cli_requires_explicit_mode_and_respects_configured_encryption(self):
+        folder = self.root / "bundle"
+        env = dict(os.environ, FH_DB=store.DB, FH_ENV_FILE=str(self.root / "absent.env"))
+        env.pop("FH_BACKUP_RECIPIENT", None)
+        command = [sys.executable, "manage.py", "backup", str(folder)]
+
+        def invoke(*flags):
+            return subprocess.run([*command, *flags], env=env, capture_output=True, timeout=20)
+
+        self.assertEqual(invoke().returncode, 2)
+        self.assertFalse(folder.exists())
+        env["FH_BACKUP_RECIPIENT"] = generate_identity(self.root / "offline.key")
+        self.assertEqual(invoke("--plaintext").returncode, 2)
+        self.assertFalse(folder.exists())
+        self.assertEqual(invoke().returncode, 0)
+        self.assertEqual(verify(folder)["format"], 2)
+        env.pop("FH_BACKUP_RECIPIENT")
+        command[-1] = str(self.root / "legacy")
+        self.assertEqual(invoke("--plaintext").returncode, 0)
+        self.assertEqual(verify(self.root / "legacy")["format"], 1)
 
     def test_anonymous_and_csrf_boundaries(self):
         c = app.test_client()

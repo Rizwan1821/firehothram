@@ -24,7 +24,9 @@ def main():
         parser = sub.add_parser(cmd)
         parser.add_argument("folder", type=Path)
         if cmd == "backup":
-            parser.add_argument("--recipient", help="Public age X25519 recipient for an encrypted bundle.")
+            mode = parser.add_mutually_exclusive_group()
+            mode.add_argument("--recipient", help="Public age X25519 recipient for an encrypted bundle.")
+            mode.add_argument("--plaintext", action="store_true", help="Create a signed, unencrypted legacy bundle.")
         if cmd == "restore":
             parser.add_argument("destination", type=Path)
             parser.add_argument("--identity", type=Path, help="File containing the private recovery identity.")
@@ -54,6 +56,10 @@ def main():
         from store import DB
         if not Path(DB).is_file(): raise SystemExit("Database missing. Start the console once.")
         recipient = a.recipient if a.recipient is not None else os.getenv("FH_BACKUP_RECIPIENT")
+        if a.plaintext and recipient is not None:
+            p.error("A configured FH_BACKUP_RECIPIENT prevents plaintext backup.")
+        if not a.plaintext and not recipient:
+            p.error("Set FH_BACKUP_RECIPIENT or pass --recipient. Legacy unencrypted backups require --plaintext.")
         backup(a.folder, recipient)
         print("Created encrypted bundle." if recipient is not None else "Created signed plaintext bundle.")
     else:
