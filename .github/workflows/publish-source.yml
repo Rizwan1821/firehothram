@@ -1,0 +1,41 @@
+name: Publish v0.3.0-beta.1
+on:
+  push:
+    branches: ['release/v0.3.0-beta.1']
+permissions: {}
+jobs:
+  release:
+    if: github.repository == 'Rizwan1821/firehothram'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - name: Verify source revision and publish source release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          REVISION: 107e5a4d88ac9a534ade7c61705c4f2d09c53fa9
+          TAG: v0.3.0-beta.1
+          TITLE: "FireHothram 0.3.0 beta 1"
+          NOTES: |
+            Adds sensor queue and check-in visibility, authenticated local log imports, configurable host failure alerts and signed age-encrypted PHOENIX backups. CHINNU explains related evidence and presents scoped actions for administrator approval.
+            
+            Migration: update scheduled backups to supply FH_BACKUP_RECIPIENT or --recipient. Legacy unencrypted CLI exports require --plaintext and an unset recipient. Keep the signing secret and offline recovery identity available separately. Staged restoration revokes sessions and sensor credentials.
+            
+            Verified 39 tests, 13 Chromium workflow groups, Linux and Windows CI, Docker startup and an encrypted recovery drill. Host imports use synthetic fixtures. Single-host beta with optional MFA. Code and artwork licensing remain pending.
+        shell: bash
+        run: |
+          set -euo pipefail
+          ref_sha() {
+            gh api "repos/$GH_REPO/git/ref/$1" --jq .object.sha
+          }
+          test "$(ref_sha heads/main)" = "$REVISION"
+          if ! ref_sha "tags/$TAG" >/dev/null 2>&1; then
+            gh api --method POST "repos/$GH_REPO/git/refs" -f ref="refs/tags/$TAG" -f sha="$REVISION" --silent
+          fi
+          test "$(ref_sha "tags/$TAG")" = "$REVISION"
+          if ! gh release view "$TAG" >/dev/null 2>&1; then
+            gh release create "$TAG" --verify-tag --target "$REVISION" --prerelease --title "$TITLE" --notes "$NOTES"
+          fi
+          gh release view "$TAG" --json url,tagName,isDraft
