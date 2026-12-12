@@ -12,7 +12,7 @@ from werkzeug.exceptions import HTTPException
 from werkzeug.security import check_password_hash
 
 from identity import csrf, identity, otp_step, require, start_session
-from store import (budget, canonical, coordination_cases, db, digest, event_rows, init, intelligence_queue,
+from store import (audit, budget, canonical, coordination_cases, db, digest, event_rows, init, intelligence_queue,
                    journal, now, recommended_action, record, rows, seal)
 
 app = Flask(__name__)
@@ -156,6 +156,7 @@ def create_trap():
             abort(409, "Decoy inventory is full.")
         tid = secrets.token_urlsafe(18)
         c.execute("INSERT INTO traps VALUES(?,?,1)", (tid, name))
+        audit(c, g.user["name"], "create-decoy", digest(tid))
     return jsonify(id=tid), 201
 
 
@@ -165,6 +166,7 @@ def disable(tid):
     with db(write=True) as c:
         if not c.execute("UPDATE traps SET enabled=0 WHERE id=?", (tid, )).rowcount:
             abort(404)
+        audit(c, g.user["name"], "disable-decoy", digest(tid))
     return jsonify(ok=True)
 
 
@@ -211,6 +213,7 @@ def rule_update(rid):
         if not c.execute("UPDATE rules SET threshold=?,enabled=? WHERE id=?",
                          (data["threshold"], data["enabled"], rid)).rowcount:
             abort(404)
+        audit(c, g.user["name"], "update-rule", rid, threshold=data["threshold"], enabled=data["enabled"])
     return jsonify(ok=True)
 
 
@@ -280,6 +283,7 @@ def apply_containment(c, case, note):
     if not change.rowcount: abort(409, "Resource already inactive.")
     c.execute("UPDATE cases SET status='investigating',version=version+1 WHERE id=?", (case["id"], ))
     journal(c, case["id"], g.user["name"], action, note)
+    audit(c, g.user["name"], "contain", str(case["id"]), decision=action)
 
 
 @app.post("/api/cases/<int:cid>/evidence")
@@ -327,6 +331,7 @@ def approve_recommendation(cid):
         if data["version"] != case["version"] or recommended_action(case) != action:
             abort(409, "Recommendation changed. Refresh CHINNU before approving.")
         journal(c, cid, g.user["name"], "CHINNU approved " + action, note)
+        audit(c, g.user["name"], "approve-recommendation", str(cid), decision=action)
         if action == "capture_evidence":
             c.execute("UPDATE cases SET version=version+1 WHERE id=?", (cid,))
             return jsonify(evidence_id=capture_snapshot(c, cid)), 201
@@ -367,6 +372,7 @@ def create_client():
             abort(409, "Client limit reached.")
         c.execute("INSERT INTO clients(id,name,scope,token) VALUES(?,?,?,?)",
                   (cid, name, scope, digest(token)))
+        audit(c, g.user["name"], "register-client", cid, scope=scope)
     return jsonify(id=cid, token=token), 201
 
 
@@ -375,6 +381,7 @@ def create_client():
 def revoke(cid):
     with db(write=True) as c:
         if not c.execute("UPDATE clients SET enabled=0 WHERE id=?", (cid, )).rowcount: abort(404)
+        audit(c, g.user["name"], "revoke-client", cid)
     return jsonify(ok=True)
 
 

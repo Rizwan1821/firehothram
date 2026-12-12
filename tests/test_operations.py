@@ -1,4 +1,5 @@
 import base64
+import json
 import concurrent.futures
 import os
 import sqlite3
@@ -65,6 +66,75 @@ class Operations(unittest.TestCase):
         return self.c.post("/api/ingest",
                            headers={"Authorization": "Bearer " + key["token"]},
                            json=dict(event_id=nonce, kind=kind, name=name))
+
+    def test_audit_verifies_prior_checkpoint_and_detects_changed_history(self):
+        with db() as c:
+            self.assertEqual(store.verify_audit(c), {"entries": 0, "head": None})
+        client = self.client_key("ingest")
+        with db() as c:
+            first = store.verify_audit(c)
+        self.assertEqual(self.post("/api/clients/" + client["id"] + "/revoke").status_code, 200)
+        self.assertEqual(self.post("/api/rules/auth", {"threshold": 4, "enabled": True}).status_code, 200)
+        self.assertEqual(self.post("/api/rules/unknown", {"threshold": 1, "enabled": True}).status_code, 404)
+        tid = self.decoy()
+        self.assertEqual(self.post("/api/traps/" + tid + "/disable").status_code, 200)
+        with db() as c:
+            final = store.verify_audit(c, first["head"])
+            self.assertEqual(final["entries"], 5)
+            rows = store.rows(c, "SELECT * FROM admin_audit ORDER BY sequence")
+            self.assertEqual([r["action"] for r in rows], ["register-client", "revoke-client",
+                             "update-rule", "create-decoy", "disable-decoy"])
+            self.assertNotIn(client["token"], json.dumps(rows))
+            self.assertNotIn(tid, json.dumps(rows))
+            with patch.dict(os.environ, {"FH_SECRET": "different-test-secret"}):
+                with self.assertRaises(ValueError):
+                    store.verify_audit(c)
+        with db(write=True) as c:
+            c.execute("DELETE FROM admin_audit WHERE sequence=5")
+            with self.assertRaisesRegex(ValueError, "checkpoint"):
+                store.verify_audit(c, final["head"])
+            c.execute("UPDATE admin_audit SET actor='changed' WHERE sequence=2")
+            with self.assertRaisesRegex(ValueError, "entry 2"):
+                store.verify_audit(c)
+
+    def test_administrative_audit_is_transactional_and_serializes_writers(self):
+        with self.assertRaises(RuntimeError):
+            with db(write=True) as c:
+                store.audit(c, "test", "fixture", "rollback")
+                raise RuntimeError("rollback")
+        with db() as c:
+            self.assertEqual(store.verify_audit(c)["entries"], 0)
+            with self.assertRaises(RuntimeError):
+                store.audit(c, "test", "fixture", "missing transaction")
+        def append(index):
+            with db(write=True) as c:
+                store.audit(c, "test", "fixture", str(index))
+        with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
+            list(pool.map(append, range(16)))
+        init()
+        with db() as c:
+            self.assertEqual(store.verify_audit(c)["entries"], 16)
+        with db(write=True) as c:
+            c.execute("DELETE FROM admin_audit WHERE sequence=4")
+            with self.assertRaisesRegex(ValueError, "entry 4"):
+                store.verify_audit(c)
+
+    def test_verify_audit_cli_and_local_account_changes(self):
+        env = dict(os.environ, FH_DB=store.DB, FH_ENV_FILE=str(self.root / "absent.env"))
+        def command(*args):
+            return subprocess.run([sys.executable, "manage.py", *args], env=env,
+                                  capture_output=True, timeout=20)
+        self.assertEqual(command("reset-mfa", "admin").returncode, 0)
+        result = command("verify-audit")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        checkpoint = json.loads(result.stdout)
+        self.assertEqual(checkpoint["entries"], 1)
+        self.assertEqual(command("verify-audit", "--expect-head", checkpoint["head"]).returncode, 0)
+        for invalid in ("0" * 64, "invalid"):
+            self.assertNotEqual(command("verify-audit", "--expect-head", invalid).returncode, 0)
+        with db() as c:
+            row = c.execute("SELECT actor,action,subject,details FROM admin_audit").fetchone()
+            self.assertEqual(tuple(row), ("local-owner", "reset-mfa", "admin", "{}"))
 
     def test_backup_cli_requires_explicit_mode_and_respects_configured_encryption(self):
         folder = self.root / "bundle"
@@ -357,6 +427,9 @@ class Operations(unittest.TestCase):
         evidence_id = self.post(f"/api/cases/{case['id']}/evidence").json["id"]
         machine = self.client_key("ingest")
         bundle = self.root / "archive"
+        with db() as c:
+            checkpoint = store.verify_audit(c)
+        self.assertEqual(checkpoint["entries"], 2)
         backup(bundle, recipient)
         self.assertEqual({p.name for p in bundle.iterdir()}, {"database.sqlite3.age", "manifest.json"})
         self.assertEqual(verify(bundle)["format"], 2)
@@ -368,6 +441,8 @@ class Operations(unittest.TestCase):
             self.assertEqual(key.stat().st_mode & 0o777, 0o600)
         with patch.object(store, "DB", str(dest)):
             init()
+            with db() as c:
+                self.assertEqual(store.verify_audit(c, checkpoint["head"]), checkpoint)
             self.assertEqual(self.c.get("/api/overview").status_code, 401)
             self.assertEqual(self.send(machine).status_code, 401)
             self.assertEqual(self.signin().status_code, 200)

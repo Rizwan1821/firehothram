@@ -78,6 +78,9 @@ def init():
         CREATE INDEX IF NOT EXISTS context_asset ON context(asset,event);
         CREATE INDEX IF NOT EXISTS cases_active_recent ON cases(last_seen DESC,id DESC) WHERE status!='closed';
         CREATE INDEX IF NOT EXISTS context_case ON context(case_id);
+        CREATE TABLE IF NOT EXISTS admin_audit(
+            sequence INTEGER PRIMARY KEY, stamp INTEGER NOT NULL, actor TEXT NOT NULL,
+            action TEXT NOT NULL, subject TEXT NOT NULL, details TEXT NOT NULL, mac TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS journal(id INTEGER PRIMARY KEY,case_id INTEGER REFERENCES cases(id),stamp INTEGER,actor TEXT,action TEXT,note TEXT);
         CREATE TABLE IF NOT EXISTS evidence(id INTEGER PRIMARY KEY,case_id INTEGER REFERENCES cases(id),stamp INTEGER,actor TEXT,payload TEXT,signature TEXT);
         CREATE INDEX IF NOT EXISTS evidence_case ON evidence(case_id,id DESC);
@@ -87,6 +90,40 @@ def init():
                       RULES)
         c.execute("INSERT OR IGNORE INTO users(name,password,role) VALUES('admin',?,'admin')",
                   (os.environ["FH_PASSWORD_HASH"], ))
+
+
+def audit_mac(previous, fields):
+    key = hmac.digest(os.environ["FH_SECRET"].encode(), b"firehothram/admin-audit/v1", "sha256")
+    return hmac.digest(key, canonical([previous, *fields]), "sha256").hex()
+
+
+def audit(c, actor, action, subject, **details):
+    """Append only inside the transaction that changes the protected resource."""
+    if not c.in_transaction:
+        raise RuntimeError("Audit requires an active write transaction")
+    last = c.execute("SELECT sequence, mac FROM admin_audit ORDER BY sequence DESC LIMIT 1").fetchone()
+    sequence, previous = last if last else (0, "0" * 64)
+    fields = (sequence + 1, now(), actor, action, subject, canonical(details).decode("ascii"))
+    c.execute("INSERT INTO admin_audit VALUES(?,?,?,?,?,?,?)", (*fields, audit_mac(previous, fields)))
+
+
+def verify_audit(c, expected_head=None):
+    """Verify a single consistent snapshot, including an optional earlier trusted checkpoint."""
+    previous = "0" * 64
+    count = 0
+    matched = expected_head is None
+    for row in c.execute("SELECT sequence,stamp,actor,action,subject,details,mac FROM admin_audit ORDER BY sequence"):
+        fields, mac = row[:-1], row[-1]
+        count += 1
+        if (fields[0] != count or not isinstance(mac, str) or not mac.isascii()
+                or not hmac.compare_digest(audit_mac(previous, fields), mac)):
+            raise ValueError(f"Administrative audit mismatch at entry {count}")
+        if expected_head is not None and hmac.compare_digest(mac, expected_head):
+            matched = True
+        previous = mac
+    if not matched:
+        raise ValueError("Trusted administrative audit checkpoint is missing")
+    return {"entries": count, "head": previous if count else None}
 
 
 def budget(c, bucket, seconds, limit):

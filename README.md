@@ -57,6 +57,12 @@ Create a decoy in EMBER, open its path once and refresh AGNI. The 404 is intenti
 
 Stop the old process and preserve the complete database and its SQLite sidecars plus the original secret file. Use the same `FH_DB` and `FH_SECRET` for the new process. Startup creates additional tables and seeds the existing admin password hash once. Legacy events keep their identifiers, digests and review state. New authentication requires a fresh login. Use `manage.py password admin` for subsequent password changes. Never launch two versions against the same live database.
 
+### Verify administrative history
+
+After the upgrade, run `python manage.py verify-audit` to verify the chain and print its entry count and head. An empty history has a null head. After a change, record the head in a separately controlled case log. Later, run `python manage.py verify-audit --expect-head SAVED_HEAD`. A successful check confirms that the entire chain verifies and includes the saved checkpoint, even if newer actions have been appended.
+
+The new table starts with the first recorded administrative action after upgrade. Existing incident journals and evidence snapshots retain their original format. Back up the database before upgrading and keep the original secret for verification. After a restore, use the checkpoint recorded at the time of that backup.
+
 ## Operate
 
 Use the virtual environment's Python wherever a command says `python`.
