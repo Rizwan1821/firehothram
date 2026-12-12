@@ -31,6 +31,7 @@ def main():
             parser.add_argument("destination", type=Path)
             parser.add_argument("--identity", type=Path, help="File containing the private recovery identity.")
     sub.add_parser("backup-keygen", help="Create an offline recovery identity and print its public recipient.").add_argument("file", type=Path)
+    sub.add_parser("verify-audit").add_argument("--expect-head")
     sub.add_parser("verify-evidence").add_argument("file", type=Path)
     a = p.parse_args()
     if a.cmd == "backup-keygen":
@@ -40,8 +41,21 @@ def main():
     load_env()
     from identity import otp_step
     from setup_local import password_hash
-    from store import db, init, seal, canonical
+    from store import DB, audit, db, init, seal, canonical, verify_audit
     from recovery import backup, restore, verify
+    if a.cmd == "verify-audit":
+        if not Path(DB).is_file():
+            raise SystemExit("Database missing. Start the console once.")
+        if a.expect_head is not None and not re.fullmatch("[0-9a-f]{64}", a.expect_head):
+            p.error("Expected a lowercase SHA-256 checkpoint.")
+        with db() as c:
+            if not c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='admin_audit'").fetchone():
+                raise SystemExit("Administrative audit unavailable. Start the upgraded console first.")
+            try:
+                print(json.dumps(verify_audit(c, a.expect_head)))
+            except ValueError as error:
+                raise SystemExit(str(error)) from None
+        return
     if a.cmd == "verify-evidence":
         data = json.loads(a.file.read_bytes())
         if not hmac.compare_digest(seal(canonical(data["payload"])), data["signature"]):
@@ -53,7 +67,6 @@ def main():
     elif a.cmd == "restore":
         restore(a.folder, a.destination, a.identity)
     elif a.cmd == "backup":
-        from store import DB
         if not Path(DB).is_file(): raise SystemExit("Database missing. Start the console once.")
         recipient = a.recipient if a.recipient is not None else os.getenv("FH_BACKUP_RECIPIENT")
         if a.plaintext and recipient is not None:
@@ -85,6 +98,7 @@ def main():
                 else:
                     c.execute("UPDATE users SET otp=?,last_step=? WHERE name=?", (seed, step, a.name))
                 c.execute("DELETE FROM sessions WHERE user=?", (a.name, ))
+            audit(c, "local-owner", a.cmd, a.name, **({"role": a.role} if a.cmd == "add-user" else {}))
     print("Completed", a.cmd)
 
 

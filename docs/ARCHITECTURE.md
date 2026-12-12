@@ -66,3 +66,7 @@ An approval accepts an action, a version and an operator note. The server rechec
 - `decoy.py` accepts valid decoy paths and emits a generic response to every visitor.
 - `recovery.py`, `manage.py` handle recovery and owner-operated accounts.
 - `static/`, `templates/` contain the responsive interface and unchanged approved artwork.
+
+### Administrative audit
+
+Under the same write lock as the resource change, `store.audit` reads the latest sequence and MAC and appends a signed record to `admin_audit`. A rollback removes both writes. The independent owner command `manage.py verify-audit` recomputes the chain from sequence 1 in a single ordered read. It can require a separately recorded historical head. PHOENIX snapshots carry the table with the rest of SQLite. See [the audit boundary](../SECURITY.md#administrative-audit-boundary) for scope and trust assumptions.
