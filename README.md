@@ -29,7 +29,16 @@ All operator roles can review the queue. An administrator can approve evidence c
 
 ## Run on Windows or Linux
 
-Use Python 3.11+ with SQLite, Git or the release ZIP, and a current browser. Extract the ZIP before launching. Run these commands from the repository root.
+Use Python 3.11+ with SQLite and a current browser. For a new installation, get the `riz` branch that matches this guide.
+
+```sh
+git clone --branch riz --single-branch https://github.com/Rizwan1821/firehothram.git
+cd firehothram
+```
+
+Without Git, [download the riz source ZIP](https://github.com/Rizwan1821/firehothram/archive/refs/heads/riz.zip), extract it and open a terminal in the directory containing `setup_local.py`. Choose the commands for your platform below.
+
+If you downloaded [v0.3.0-beta.1](https://github.com/Rizwan1821/firehothram/tree/v0.3.0-beta.1), use the README in that archive. That version predates `verify-audit`. To check a checkout before touching a database, run `python manage.py verify-audit --help` with the project's Python. The current command lists `--expect-head`.
 
 **Windows PowerShell**
 
@@ -48,6 +57,8 @@ python3 -m venv .venv
 .venv/bin/python setup_local.py
 .venv/bin/python run_local.py
 ```
+
+Run `setup_local.py` only once in a fresh directory. Choose a password of 14–128 characters and enter it twice. If `.env` already exists, setup refuses to overwrite it. Keep that file for subsequent starts.
 
 Open **http://127.0.0.1:8000**. Sign in as `admin` with the password you chose. A subsequent launch needs only the last command or the matching script in `deploy/`. Local configuration lives in `.env`. Restrict the directory and its files to the service account, especially on Windows where POSIX creation modes do not set an NTFS ACL.
 
